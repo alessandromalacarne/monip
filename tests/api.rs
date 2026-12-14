@@ -171,6 +171,14 @@ async fn accounts_crud_and_conflicts() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
 
+    let (status, _) = api
+        .put(
+            &format!("/api/accounts/{id}"),
+            json!({ "name": "Savings", "kind": "wallet" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
     let (status, body) = api.get(&format!("/api/accounts/{id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.unwrap()["name"], "Checking");
@@ -236,6 +244,15 @@ async fn categories_crud_and_leg_tagging() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body.unwrap()["name"], "Groceries");
 
+    api.category("Other").await;
+    let (status, _) = api
+        .put(
+            &format!("/api/categories/{category_id}"),
+            json!({ "name": "Other" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+
     let wallet = api.account("Checking", "wallet").await;
     let payee = api.account("Padaria", "external").await;
     let (status, tx) = api
@@ -252,7 +269,9 @@ async fn categories_crud_and_leg_tagging() {
         )
         .await;
     assert_eq!(status, StatusCode::CREATED);
-    let leg_id = tx.unwrap()["legs"][0]["id"].as_i64().unwrap();
+    let tx = tx.unwrap();
+    let tx_id = tx["id"].as_i64().unwrap();
+    let leg_id = tx["legs"][0]["id"].as_i64().unwrap();
 
     let (status, body) = api
         .put(
@@ -288,8 +307,21 @@ async fn categories_crud_and_leg_tagging() {
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
+    // Re-tag, then delete the category: the tag must be cleared, not block.
+    let (status, _) = api
+        .put(
+            &format!("/api/legs/{leg_id}/category"),
+            json!({ "category_id": category_id }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
     let (status, _) = api.delete(&format!("/api/categories/{category_id}")).await;
     assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (status, body) = api.get(&format!("/api/transactions/{tx_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.unwrap()["legs"][0]["category_id"].is_null());
 }
 
 #[tokio::test]
@@ -336,6 +368,23 @@ async fn transactions_crud_and_validation() {
     let body = body.unwrap();
     assert_eq!(body["date"], "2026-01-11");
     assert_eq!(body["legs"][0]["amount_cents"], -700);
+
+    let bad_update = transaction_body(
+        "2026-01-12",
+        "Bad",
+        vec![
+            json!({ "account_id": wallet, "amount_cents": -700, "category_id": 9999 }),
+            json!({ "account_id": payee, "amount_cents": 700 }),
+        ],
+    );
+    let (status, _) = api
+        .put(&format!("/api/transactions/{tx_id}"), bad_update)
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, body) = api.get(&format!("/api/transactions/{tx_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body.unwrap()["legs"][0]["amount_cents"], -700);
 
     let cases = [
         (
@@ -397,6 +446,17 @@ async fn transactions_crud_and_validation() {
                 "X",
                 vec![
                     json!({ "account_id": 9999, "amount_cents": -500 }),
+                    json!({ "account_id": payee, "amount_cents": 500 }),
+                ],
+            ),
+        ),
+        (
+            "unknown category",
+            transaction_body(
+                "2026-01-10",
+                "X",
+                vec![
+                    json!({ "account_id": wallet, "amount_cents": -500, "category_id": 9999 }),
                     json!({ "account_id": payee, "amount_cents": 500 }),
                 ],
             ),
