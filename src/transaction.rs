@@ -184,3 +184,67 @@ async fn set_leg_category(
         .map(Json)
         .ok_or_else(|| AppError::not_found(format!("leg {id} not found")))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn legs(amounts: &[i64]) -> Vec<NewLeg> {
+        amounts
+            .iter()
+            .enumerate()
+            .map(|(index, amount)| NewLeg {
+                account_id: (index + 1) as i64,
+                amount_cents: *amount,
+                category_id: None,
+            })
+            .collect()
+    }
+
+    fn new_tx(date: &str, description: &str, amounts: &[i64]) -> NewTransaction {
+        NewTransaction {
+            date: date.to_string(),
+            description: description.to_string(),
+            legs: legs(amounts),
+        }
+    }
+
+    #[test]
+    fn normalized_trims_description_and_keeps_valid_transaction() {
+        let tx = new_tx("2026-01-10", "  Bread  ", &[-500, 500])
+            .normalized()
+            .unwrap();
+        assert_eq!(tx.description, "Bread");
+    }
+
+    #[test]
+    fn normalized_rejects_invalid_transactions() {
+        assert!(new_tx("2026-01-10", "X", &[-500]).normalized().is_err());
+        assert!(
+            new_tx("2026-01-10", "X", &[-500, 400])
+                .normalized()
+                .is_err()
+        );
+        assert!(new_tx("2026-01-10", "X", &[0, 0]).normalized().is_err());
+        assert!(
+            new_tx("2026-01-10", " ", &[-500, 500])
+                .normalized()
+                .is_err()
+        );
+        assert!(
+            new_tx("10/01/2026", "X", &[-500, 500])
+                .normalized()
+                .is_err()
+        );
+        assert!(new_tx("2026-1-10", "X", &[-500, 500]).normalized().is_err());
+    }
+
+    #[test]
+    fn normalized_rejects_overflowing_sum() {
+        assert!(
+            new_tx("2026-01-10", "X", &[i64::MAX, i64::MAX])
+                .normalized()
+                .is_err()
+        );
+    }
+}
