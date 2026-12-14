@@ -36,8 +36,28 @@ fn now() -> String {
     Utc::now().to_rfc3339()
 }
 
+fn is_unique_violation(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Database(db) if db.is_unique_violation())
+}
+
+fn is_foreign_key_violation(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Database(db)
+        if db.is_foreign_key_violation()
+            // SQLite reports a failed FK action (e.g. RESTRICT on DELETE) under
+            // extended code 1811, not 787. This schema has no triggers, so 1811
+            // can only mean an FK action failed here.
+            || db.code().as_deref() == Some("1811"))
+}
+
 fn map_db(err: sqlx::Error) -> StoreError {
-    StoreError::Internal(err.to_string())
+    if is_unique_violation(&err) {
+        // The only UNIQUE constraints are account/category names.
+        StoreError::Conflict("name already exists".to_string())
+    } else if is_foreign_key_violation(&err) {
+        StoreError::Invalid("referenced record does not exist".to_string())
+    } else {
+        StoreError::Internal(err.to_string())
+    }
 }
 
 fn account_from_row(row: &SqliteRow) -> Result<Account, StoreError> {
@@ -245,7 +265,13 @@ impl AccountStore for SqliteStore {
             .bind(id)
             .execute(&self.pool)
             .await
-            .map_err(map_db)?;
+            .map_err(|err| {
+                if is_foreign_key_violation(&err) {
+                    StoreError::Conflict("account is used by transactions".to_string())
+                } else {
+                    map_db(err)
+                }
+            })?;
         Ok(true)
     }
 }
@@ -569,5 +595,77 @@ impl TransactionStore for SqliteStore {
                 ))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn store() -> SqliteStore {
+        SqliteStore::connect("sqlite::memory:").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn duplicate_name_error_maps_to_conflict() {
+        let store = store().await;
+        let insert =
+            "INSERT INTO accounts (name, kind, created_at) VALUES ('Checking', 'wallet', 'now')";
+        sqlx::query(insert).execute(&store.pool).await.unwrap();
+        let err = sqlx::query(insert).execute(&store.pool).await.unwrap_err();
+        assert!(matches!(map_db(err), StoreError::Conflict(_)));
+    }
+
+    #[tokio::test]
+    async fn foreign_key_error_maps_to_invalid() {
+        let store = store().await;
+        let tx = sqlx::query(
+            "INSERT INTO transactions (date, description, created_at, updated_at) \
+             VALUES ('2026-01-10', 'Bread', 'now', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let err = sqlx::query(
+            "INSERT INTO legs (transaction_id, account_id, amount_cents) VALUES (?, 9999, -500)",
+        )
+        .bind(tx.last_insert_rowid())
+        .execute(&store.pool)
+        .await
+        .unwrap_err();
+        assert!(matches!(map_db(err), StoreError::Invalid(_)));
+    }
+
+    #[tokio::test]
+    async fn foreign_key_error_is_detected_for_account_delete() {
+        let store = store().await;
+        let account = sqlx::query(
+            "INSERT INTO accounts (name, kind, created_at) VALUES ('Checking', 'wallet', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let account_id = account.last_insert_rowid();
+        let tx = sqlx::query(
+            "INSERT INTO transactions (date, description, created_at, updated_at) \
+             VALUES ('2026-01-10', 'Bread', 'now', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO legs (transaction_id, account_id, amount_cents) VALUES (?, ?, -500)",
+        )
+        .bind(tx.last_insert_rowid())
+        .bind(account_id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let err = sqlx::query("DELETE FROM accounts WHERE id = ?")
+            .bind(account_id)
+            .execute(&store.pool)
+            .await
+            .unwrap_err();
+        assert!(is_foreign_key_violation(&err));
     }
 }
