@@ -1,0 +1,95 @@
+use std::sync::Arc;
+
+use axum::extract::{FromRequest, Request, State};
+use axum::http::header;
+use axum::middleware::{self, Next};
+use axum::response::Response;
+use axum::routing::get;
+use axum::{Json, Router};
+use serde::de::DeserializeOwned;
+
+use crate::account::AccountStore;
+use crate::category::CategoryStore;
+use crate::dashboard::{DashboardState, router as dashboard_router};
+use crate::error::AppError;
+use crate::transaction::TransactionStore;
+use crate::{account, category, transaction};
+
+#[derive(Clone)]
+pub struct AppState {
+    accounts: Arc<dyn AccountStore>,
+    categories: Arc<dyn CategoryStore>,
+    transactions: Arc<dyn TransactionStore>,
+    token: Arc<String>,
+}
+
+impl AppState {
+    pub fn new(
+        accounts: Arc<dyn AccountStore>,
+        categories: Arc<dyn CategoryStore>,
+        transactions: Arc<dyn TransactionStore>,
+        token: String,
+    ) -> Self {
+        Self {
+            accounts,
+            categories,
+            transactions,
+            token: Arc::new(token),
+        }
+    }
+}
+
+pub(crate) struct ApiJson<T>(pub(crate) T);
+
+impl<T, S> FromRequest<S> for ApiJson<T>
+where
+    T: DeserializeOwned,
+    S: Send + Sync,
+{
+    type Rejection = AppError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let Json(value) = Json::<T>::from_request(request, state)
+            .await
+            .map_err(|rejection| AppError::validation(rejection.body_text()))?;
+        Ok(Self(value))
+    }
+}
+
+pub fn router(state: AppState) -> Router {
+    let api_routes = Router::new()
+        .merge(account::router(state.accounts.clone()))
+        .merge(category::router(state.categories.clone()))
+        .merge(transaction::router(state.transactions.clone()))
+        .merge(dashboard_router(DashboardState {
+            accounts: state.accounts.clone(),
+            categories: state.categories.clone(),
+            transactions: state.transactions.clone(),
+        }))
+        .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
+
+    Router::new()
+        .route("/health", get(health))
+        .nest("/api", api_routes)
+}
+
+async fn require_auth(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Result<Response, AppError> {
+    let provided = request
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        // Case-sensitive on purpose: only the exact "Bearer " scheme is accepted.
+        .and_then(|value| value.strip_prefix("Bearer "));
+    match provided {
+        Some(token) if token == state.token.as_str() => Ok(next.run(request).await),
+        _ => Err(AppError::Unauthorized),
+    }
+}
+
+async fn health() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "status": "ok" }))
+}
