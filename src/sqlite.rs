@@ -1,0 +1,573 @@
+use std::collections::HashMap;
+use std::str::FromStr;
+
+use async_trait::async_trait;
+use chrono::Utc;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteRow};
+use sqlx::{Row, SqliteConnection, SqlitePool};
+
+use crate::account::{Account, AccountKind, AccountStore};
+use crate::category::{Category, CategoryStore};
+use crate::error::StoreError;
+use crate::transaction::{Leg, NewLeg, NewTransaction, Transaction, TransactionStore};
+
+pub struct SqliteStore {
+    pool: SqlitePool,
+}
+
+impl SqliteStore {
+    pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
+        let options = SqliteConnectOptions::from_str(url)?
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let max_connections = if url.contains(":memory:") { 1 } else { 5 };
+        let pool = SqlitePoolOptions::new()
+            .max_connections(max_connections)
+            .connect_with(options)
+            .await?;
+        sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
+            .execute(&pool)
+            .await?;
+        Ok(Self { pool })
+    }
+}
+
+fn now() -> String {
+    Utc::now().to_rfc3339()
+}
+
+fn map_db(err: sqlx::Error) -> StoreError {
+    StoreError::Internal(err.to_string())
+}
+
+fn account_from_row(row: &SqliteRow) -> Result<Account, StoreError> {
+    let kind_value: String = row.try_get("kind").map_err(map_db)?;
+    let kind = AccountKind::parse(&kind_value)
+        .ok_or_else(|| StoreError::Internal(format!("invalid account kind: {kind_value}")))?;
+    Ok(Account {
+        id: row.try_get("id").map_err(map_db)?,
+        name: row.try_get("name").map_err(map_db)?,
+        kind,
+    })
+}
+
+fn category_from_row(row: &SqliteRow) -> Result<Category, StoreError> {
+    Ok(Category {
+        id: row.try_get("id").map_err(map_db)?,
+        name: row.try_get("name").map_err(map_db)?,
+    })
+}
+
+fn leg_from_row(row: &SqliteRow) -> Result<Leg, StoreError> {
+    Ok(Leg {
+        id: row.try_get("id").map_err(map_db)?,
+        transaction_id: row.try_get("transaction_id").map_err(map_db)?,
+        account_id: row.try_get("account_id").map_err(map_db)?,
+        amount_cents: row.try_get("amount_cents").map_err(map_db)?,
+        category_id: row.try_get("category_id").map_err(map_db)?,
+    })
+}
+
+async fn account_exists(conn: &mut SqliteConnection, id: i64) -> Result<bool, StoreError> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE id = ?")
+        .bind(id)
+        .fetch_one(conn)
+        .await
+        .map_err(map_db)?;
+    Ok(count > 0)
+}
+
+async fn category_exists(conn: &mut SqliteConnection, id: i64) -> Result<bool, StoreError> {
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM categories WHERE id = ?")
+        .bind(id)
+        .fetch_one(conn)
+        .await
+        .map_err(map_db)?;
+    Ok(count > 0)
+}
+
+async fn validate_references(
+    conn: &mut SqliteConnection,
+    new: &NewTransaction,
+) -> Result<(), StoreError> {
+    for leg in &new.legs {
+        if !account_exists(&mut *conn, leg.account_id).await? {
+            return Err(StoreError::Invalid(format!(
+                "account {} does not exist",
+                leg.account_id
+            )));
+        }
+        if let Some(category_id) = leg.category_id
+            && !category_exists(&mut *conn, category_id).await?
+        {
+            return Err(StoreError::Invalid(format!(
+                "category {category_id} does not exist"
+            )));
+        }
+    }
+    Ok(())
+}
+
+async fn insert_legs(
+    conn: &mut SqliteConnection,
+    transaction_id: i64,
+    legs: &[NewLeg],
+) -> Result<Vec<Leg>, StoreError> {
+    let mut inserted = Vec::with_capacity(legs.len());
+    for leg in legs {
+        let result = sqlx::query(
+            "INSERT INTO legs (transaction_id, account_id, amount_cents, category_id)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(transaction_id)
+        .bind(leg.account_id)
+        .bind(leg.amount_cents)
+        .bind(leg.category_id)
+        .execute(&mut *conn)
+        .await
+        .map_err(map_db)?;
+        inserted.push(Leg {
+            id: result.last_insert_rowid(),
+            transaction_id,
+            account_id: leg.account_id,
+            amount_cents: leg.amount_cents,
+            category_id: leg.category_id,
+        });
+    }
+    Ok(inserted)
+}
+
+#[async_trait]
+impl AccountStore for SqliteStore {
+    async fn list_accounts(&self) -> Result<Vec<Account>, StoreError> {
+        let rows =
+            sqlx::query("SELECT id, name, kind FROM accounts ORDER BY name COLLATE NOCASE, id")
+                .fetch_all(&self.pool)
+                .await
+                .map_err(map_db)?;
+        rows.iter().map(account_from_row).collect()
+    }
+
+    async fn get_account(&self, id: i64) -> Result<Option<Account>, StoreError> {
+        let row = sqlx::query("SELECT id, name, kind FROM accounts WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db)?;
+        row.as_ref().map(account_from_row).transpose()
+    }
+
+    async fn create_account(&self, name: &str, kind: AccountKind) -> Result<Account, StoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE name = ?")
+            .bind(name)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db)?;
+        if count > 0 {
+            return Err(StoreError::Conflict(
+                "account name already exists".to_string(),
+            ));
+        }
+        let result = sqlx::query("INSERT INTO accounts (name, kind, created_at) VALUES (?, ?, ?)")
+            .bind(name)
+            .bind(kind.as_str())
+            .bind(now())
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        Ok(Account {
+            id: result.last_insert_rowid(),
+            name: name.to_string(),
+            kind,
+        })
+    }
+
+    async fn update_account(
+        &self,
+        id: i64,
+        name: &str,
+        kind: AccountKind,
+    ) -> Result<Option<Account>, StoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db)?;
+        if count == 0 {
+            return Ok(None);
+        }
+        let duplicate: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE name = ? AND id <> ?")
+                .bind(name)
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(map_db)?;
+        if duplicate > 0 {
+            return Err(StoreError::Conflict(
+                "account name already exists".to_string(),
+            ));
+        }
+        sqlx::query("UPDATE accounts SET name = ?, kind = ? WHERE id = ?")
+            .bind(name)
+            .bind(kind.as_str())
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        Ok(Some(Account {
+            id,
+            name: name.to_string(),
+            kind,
+        }))
+    }
+
+    async fn delete_account(&self, id: i64) -> Result<bool, StoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db)?;
+        if count == 0 {
+            return Ok(false);
+        }
+        let used: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM legs WHERE account_id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db)?;
+        if used > 0 {
+            return Err(StoreError::Conflict(
+                "account is used by transactions".to_string(),
+            ));
+        }
+        sqlx::query("DELETE FROM accounts WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        Ok(true)
+    }
+}
+
+#[async_trait]
+impl CategoryStore for SqliteStore {
+    async fn list_categories(&self) -> Result<Vec<Category>, StoreError> {
+        let rows = sqlx::query("SELECT id, name FROM categories ORDER BY name COLLATE NOCASE, id")
+            .fetch_all(&self.pool)
+            .await
+            .map_err(map_db)?;
+        rows.iter().map(category_from_row).collect()
+    }
+
+    async fn get_category(&self, id: i64) -> Result<Option<Category>, StoreError> {
+        let row = sqlx::query("SELECT id, name FROM categories WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db)?;
+        row.as_ref().map(category_from_row).transpose()
+    }
+
+    async fn create_category(&self, name: &str) -> Result<Category, StoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM categories WHERE name = ?")
+            .bind(name)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db)?;
+        if count > 0 {
+            return Err(StoreError::Conflict(
+                "category name already exists".to_string(),
+            ));
+        }
+        let result = sqlx::query("INSERT INTO categories (name, created_at) VALUES (?, ?)")
+            .bind(name)
+            .bind(now())
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        Ok(Category {
+            id: result.last_insert_rowid(),
+            name: name.to_string(),
+        })
+    }
+
+    async fn update_category(&self, id: i64, name: &str) -> Result<Option<Category>, StoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM categories WHERE id = ?")
+            .bind(id)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(map_db)?;
+        if count == 0 {
+            return Ok(None);
+        }
+        let duplicate: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM categories WHERE name = ? AND id <> ?")
+                .bind(name)
+                .bind(id)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(map_db)?;
+        if duplicate > 0 {
+            return Err(StoreError::Conflict(
+                "category name already exists".to_string(),
+            ));
+        }
+        sqlx::query("UPDATE categories SET name = ? WHERE id = ?")
+            .bind(name)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        Ok(Some(Category {
+            id,
+            name: name.to_string(),
+        }))
+    }
+
+    async fn delete_category(&self, id: i64) -> Result<bool, StoreError> {
+        let result = sqlx::query("DELETE FROM categories WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        Ok(result.rows_affected() > 0)
+    }
+}
+
+#[async_trait]
+impl TransactionStore for SqliteStore {
+    async fn list_transactions(&self) -> Result<Vec<Transaction>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT id, date, description FROM transactions ORDER BY date DESC, id DESC",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+        let leg_rows = sqlx::query(
+            "SELECT id, transaction_id, account_id, amount_cents, category_id
+             FROM legs ORDER BY transaction_id, id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+
+        let mut legs_by_transaction: HashMap<i64, Vec<Leg>> = HashMap::new();
+        for row in &leg_rows {
+            let leg = leg_from_row(row)?;
+            legs_by_transaction
+                .entry(leg.transaction_id)
+                .or_default()
+                .push(leg);
+        }
+
+        let mut transactions = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let id: i64 = row.try_get("id").map_err(map_db)?;
+            transactions.push(Transaction {
+                id,
+                date: row.try_get("date").map_err(map_db)?,
+                description: row.try_get("description").map_err(map_db)?,
+                legs: legs_by_transaction.remove(&id).unwrap_or_default(),
+            });
+        }
+        Ok(transactions)
+    }
+
+    async fn get_transaction(&self, id: i64) -> Result<Option<Transaction>, StoreError> {
+        let row = sqlx::query("SELECT id, date, description FROM transactions WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(map_db)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let leg_rows = sqlx::query(
+            "SELECT id, transaction_id, account_id, amount_cents, category_id
+             FROM legs WHERE transaction_id = ? ORDER BY id",
+        )
+        .bind(id)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+        let legs = leg_rows
+            .iter()
+            .map(leg_from_row)
+            .collect::<Result<_, _>>()?;
+        Ok(Some(Transaction {
+            id,
+            date: row.try_get("date").map_err(map_db)?,
+            description: row.try_get("description").map_err(map_db)?,
+            legs,
+        }))
+    }
+
+    async fn create_transaction(&self, new: NewTransaction) -> Result<Transaction, StoreError> {
+        let mut db = self.pool.begin().await.map_err(map_db)?;
+        validate_references(&mut db, &new).await?;
+
+        let timestamp = now();
+        let result = sqlx::query(
+            "INSERT INTO transactions (date, description, created_at, updated_at)
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(&new.date)
+        .bind(&new.description)
+        .bind(&timestamp)
+        .bind(&timestamp)
+        .execute(&mut *db)
+        .await
+        .map_err(map_db)?;
+        let id = result.last_insert_rowid();
+        let legs = insert_legs(&mut db, id, &new.legs).await?;
+        db.commit().await.map_err(map_db)?;
+
+        Ok(Transaction {
+            id,
+            date: new.date,
+            description: new.description,
+            legs,
+        })
+    }
+
+    async fn update_transaction(
+        &self,
+        id: i64,
+        new: NewTransaction,
+    ) -> Result<Option<Transaction>, StoreError> {
+        let mut db = self.pool.begin().await.map_err(map_db)?;
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM transactions WHERE id = ?")
+            .bind(id)
+            .fetch_one(&mut *db)
+            .await
+            .map_err(map_db)?;
+        if count == 0 {
+            return Ok(None);
+        }
+        validate_references(&mut db, &new).await?;
+
+        sqlx::query(
+            "UPDATE transactions SET date = ?, description = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(&new.date)
+        .bind(&new.description)
+        .bind(now())
+        .bind(id)
+        .execute(&mut *db)
+        .await
+        .map_err(map_db)?;
+        sqlx::query("DELETE FROM legs WHERE transaction_id = ?")
+            .bind(id)
+            .execute(&mut *db)
+            .await
+            .map_err(map_db)?;
+        let legs = insert_legs(&mut db, id, &new.legs).await?;
+        db.commit().await.map_err(map_db)?;
+
+        Ok(Some(Transaction {
+            id,
+            date: new.date,
+            description: new.description,
+            legs,
+        }))
+    }
+
+    async fn delete_transaction(&self, id: i64) -> Result<bool, StoreError> {
+        let result = sqlx::query("DELETE FROM transactions WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    async fn set_leg_category(
+        &self,
+        leg_id: i64,
+        category_id: Option<i64>,
+    ) -> Result<Option<Leg>, StoreError> {
+        let row = sqlx::query(
+            "SELECT id, transaction_id, account_id, amount_cents, category_id
+             FROM legs WHERE id = ?",
+        )
+        .bind(leg_id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(map_db)?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        let mut leg = leg_from_row(&row)?;
+        if let Some(category_id) = category_id {
+            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM categories WHERE id = ?")
+                .bind(category_id)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(map_db)?;
+            if count == 0 {
+                return Err(StoreError::Invalid(format!(
+                    "category {category_id} does not exist"
+                )));
+            }
+        }
+        sqlx::query("UPDATE legs SET category_id = ? WHERE id = ?")
+            .bind(category_id)
+            .bind(leg_id)
+            .execute(&self.pool)
+            .await
+            .map_err(map_db)?;
+        leg.category_id = category_id;
+        Ok(Some(leg))
+    }
+
+    async fn account_balances(&self) -> Result<Vec<(i64, i64)>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT account_id, SUM(amount_cents) AS balance
+             FROM legs GROUP BY account_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("account_id").map_err(map_db)?,
+                    row.try_get("balance").map_err(map_db)?,
+                ))
+            })
+            .collect()
+    }
+
+    async fn category_totals(
+        &self,
+        from: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Vec<(i64, i64)>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT l.category_id AS category_id, SUM(l.amount_cents) AS total
+             FROM legs l
+             JOIN transactions t ON t.id = l.transaction_id
+             WHERE l.category_id IS NOT NULL
+               AND (? IS NULL OR t.date >= ?)
+               AND (? IS NULL OR t.date <= ?)
+             GROUP BY l.category_id
+             ORDER BY l.category_id",
+        )
+        .bind(from)
+        .bind(from)
+        .bind(to)
+        .bind(to)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("category_id").map_err(map_db)?,
+                    row.try_get("total").map_err(map_db)?,
+                ))
+            })
+            .collect()
+    }
+}
