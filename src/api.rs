@@ -82,6 +82,7 @@ async fn require_auth(
         .headers()
         .get(header::AUTHORIZATION)
         .and_then(|value| value.to_str().ok())
+        // Case-sensitive on purpose: only the exact "Bearer " scheme is accepted.
         .and_then(|value| value.strip_prefix("Bearer "));
     match provided {
         Some(token) if token == state.token.as_str() => Ok(next.run(request).await),
