@@ -2,7 +2,13 @@
 
 Self-hosted HTTP API for a single-user double-entry ledger. Amounts are
 integer cents (BRL by convention; there is one currency and no currency
-field). No web UI or CLI yet — this is the API-only server.
+field). A minimal web UI (token gate, dashboard, accounts, categories,
+transaction entry) lives in `web/` and is served by the API server when
+built; there is no CLI yet.
+
+> Experimental: Monip is an experimental finance manager with no stable
+> API or database format. Breaking changes may land without migrations —
+> delete and recreate your database when upgrading.
 
 ## Run
 
@@ -10,17 +16,51 @@ field). No web UI or CLI yet — this is the API-only server.
 cargo run
 ```
 
-Requires three environment variables (only the first is mandatory):
+Requires these environment variables (only the first is mandatory):
 
-| Variable             | Required | Default             | Meaning                     |
-| -------------------- | -------- | ------------------- | --------------------------- |
-| `MONIP_TOKEN`        | yes      | —                   | Bearer token for `/api/*`   |
-| `MONIP_BIND`         | no       | `127.0.0.1:3000`    | Listen address              |
-| `MONIP_DATABASE_URL` | no       | `sqlite://monip.db` | SQLite database URL         |
+| Variable             | Required | Default             | Meaning                      |
+| -------------------- | -------- | ------------------- | ---------------------------- |
+| `MONIP_TOKEN`        | yes      | —                   | Bearer token for `/api/*`    |
+| `MONIP_BIND`         | no       | `127.0.0.1:3000`    | Listen address               |
+| `MONIP_DATABASE_URL` | no       | `sqlite://monip.db` | SQLite database URL          |
+| `MONIP_WEB_DIR`      | no       | `web/dist`          | Built web UI directory       |
 
 The server refuses to start without a non-empty `MONIP_TOKEN`. The SQLite
 file is created if missing, and the schema in `migrations/0001_init.sql`
 is applied (idempotently) on startup.
+
+## Web UI
+
+Build the frontend once, then run the server as above; the UI is served
+from the same origin at `/` (API-only mode when `MONIP_WEB_DIR` has no
+`index.html`):
+
+```bash
+npm --prefix web install
+npm --prefix web run build   # writes web/dist
+cargo run
+```
+
+For frontend development, run the API on its default port in one terminal
+and the Vite dev server in another. Vite proxies `/api` and `/health` to
+`127.0.0.1:3000`:
+
+```bash
+cargo run                    # terminal 1
+npm --prefix web run dev     # terminal 2 -> http://localhost:5173
+```
+
+The UI asks for the token on first load, stores it in `localStorage`
+(key `monip:token`), and sends it as `Authorization: Bearer <token>` —
+the same credential the API itself requires. Frontend checks:
+`npm --prefix web run check`, `npm --prefix web run test`.
+
+The Transactions page lists transfers ("R$ 45,90 · Wallet → Padaria")
+and creates, edits, and deletes them through a simple
+amount/from/to form (amounts typed as positive decimals such as `12,50`;
+the two signed legs are built internally). Accounts and categories have
+their own pages; deleting an account used by a transaction is refused,
+and deleting a category clears it from transactions.
 
 ## Auth
 
@@ -47,17 +87,17 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
   (case-sensitively: `Food` and `food` can coexist). Deleting an account
   used by a transaction returns `409`.
 - `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/{id}` —
-  flat categories (tags). Deleting a category clears the tag from legs.
+  flat categories (tags). Deleting a category clears it from transactions.
 - `GET/POST /api/transactions`, `GET/PUT/DELETE /api/transactions/{id}` —
-  legs are signed `amount_cents` per account; they must number at least
-  two, be non-zero, and sum to zero. `PUT` fully replaces date,
-  description, and legs (leg ids change).
-- `PUT /api/legs/{id}/category` with `{"category_id": <id>|null}` —
-  tag or untag one leg.
+  a transfer between two accounts: exactly two legs on different accounts,
+  signed `amount_cents`, non-zero, summing to zero. The payload also
+  carries the transaction's `category_id` (`<id>|null`). `PUT` fully
+  replaces date, description, category, and legs (leg ids change).
 - `GET /api/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD` — account balances
   and `net_worth_cents` (wallet accounts only) are all-time;
-  `from`/`to` filter only `category_totals`, which sum signed leg
-  amounts (spending tagged on a wallet leg appears negative).
+  `from`/`to` filter only `category_totals`, which sum the wallet-account
+  legs of each category's transactions (wallet impact: spending appears
+  negative, income positive, own-account moves zero).
 
 Errors are JSON `{"error": "..."}` with status `401` (unauthorized),
 `404`, `409` (conflict), `422` (validation), or `500`.

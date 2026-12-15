@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::extract::{FromRequest, Request, State};
@@ -7,6 +8,7 @@ use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
+use tower_http::services::{ServeDir, ServeFile};
 
 use crate::account::AccountStore;
 use crate::category::CategoryStore;
@@ -21,6 +23,7 @@ pub struct AppState {
     categories: Arc<dyn CategoryStore>,
     transactions: Arc<dyn TransactionStore>,
     token: Arc<String>,
+    web_dir: String,
 }
 
 impl AppState {
@@ -35,7 +38,13 @@ impl AppState {
             categories,
             transactions,
             token: Arc::new(token),
+            web_dir: "web/dist".to_string(),
         }
+    }
+
+    pub fn with_web_dir(mut self, web_dir: String) -> Self {
+        self.web_dir = web_dir;
+        self
     }
 }
 
@@ -57,6 +66,7 @@ where
 }
 
 pub fn router(state: AppState) -> Router {
+    let web_dir = state.web_dir.clone();
     let api_routes = Router::new()
         .merge(account::router(state.accounts.clone()))
         .merge(category::router(state.categories.clone()))
@@ -66,11 +76,25 @@ pub fn router(state: AppState) -> Router {
             categories: state.categories.clone(),
             transactions: state.transactions.clone(),
         }))
+        // Unknown /api/* paths get a JSON 404 here instead of falling
+        // through to the SPA shell below (issue #8). The fallback is not
+        // wrapped by the auth layer added next: unknown paths have no
+        // route to protect and always answer 404, while known routes
+        // still require the token.
+        .fallback(api_not_found)
         .route_layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
-    Router::new()
+    let mut app = Router::new()
         .route("/health", get(health))
-        .nest("/api", api_routes)
+        .nest("/api", api_routes);
+
+    let index = Path::new(&web_dir).join("index.html");
+    if index.is_file() {
+        let serve = ServeDir::new(web_dir).fallback(ServeFile::new(index));
+        app = app.fallback_service(serve);
+    }
+
+    app
 }
 
 async fn require_auth(
@@ -88,6 +112,10 @@ async fn require_auth(
         Some(token) if token == state.token.as_str() => Ok(next.run(request).await),
         _ => Err(AppError::Unauthorized),
     }
+}
+
+async fn api_not_found() -> Result<(), AppError> {
+    Err(AppError::not_found("route not found"))
 }
 
 async fn health() -> Json<serde_json::Value> {

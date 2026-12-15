@@ -84,7 +84,6 @@ fn leg_from_row(row: &SqliteRow) -> Result<Leg, StoreError> {
         transaction_id: row.try_get("transaction_id").map_err(map_db)?,
         account_id: row.try_get("account_id").map_err(map_db)?,
         amount_cents: row.try_get("amount_cents").map_err(map_db)?,
-        category_id: row.try_get("category_id").map_err(map_db)?,
     })
 }
 
@@ -117,13 +116,13 @@ async fn validate_references(
                 leg.account_id
             )));
         }
-        if let Some(category_id) = leg.category_id
-            && !category_exists(&mut *conn, category_id).await?
-        {
-            return Err(StoreError::Invalid(format!(
-                "category {category_id} does not exist"
-            )));
-        }
+    }
+    if let Some(category_id) = new.category_id
+        && !category_exists(&mut *conn, category_id).await?
+    {
+        return Err(StoreError::Invalid(format!(
+            "category {category_id} does not exist"
+        )));
     }
     Ok(())
 }
@@ -136,13 +135,12 @@ async fn insert_legs(
     let mut inserted = Vec::with_capacity(legs.len());
     for leg in legs {
         let result = sqlx::query(
-            "INSERT INTO legs (transaction_id, account_id, amount_cents, category_id)
-             VALUES (?, ?, ?, ?)",
+            "INSERT INTO legs (transaction_id, account_id, amount_cents)
+             VALUES (?, ?, ?)",
         )
         .bind(transaction_id)
         .bind(leg.account_id)
         .bind(leg.amount_cents)
-        .bind(leg.category_id)
         .execute(&mut *conn)
         .await
         .map_err(map_db)?;
@@ -151,7 +149,6 @@ async fn insert_legs(
             transaction_id,
             account_id: leg.account_id,
             amount_cents: leg.amount_cents,
-            category_id: leg.category_id,
         });
     }
     Ok(inserted)
@@ -365,13 +362,13 @@ impl CategoryStore for SqliteStore {
 impl TransactionStore for SqliteStore {
     async fn list_transactions(&self) -> Result<Vec<Transaction>, StoreError> {
         let rows = sqlx::query(
-            "SELECT id, date, description FROM transactions ORDER BY date DESC, id DESC",
+            "SELECT id, date, description, category_id FROM transactions ORDER BY date DESC, id DESC",
         )
         .fetch_all(&self.pool)
         .await
         .map_err(map_db)?;
         let leg_rows = sqlx::query(
-            "SELECT id, transaction_id, account_id, amount_cents, category_id
+            "SELECT id, transaction_id, account_id, amount_cents
              FROM legs ORDER BY transaction_id, id",
         )
         .fetch_all(&self.pool)
@@ -394,6 +391,7 @@ impl TransactionStore for SqliteStore {
                 id,
                 date: row.try_get("date").map_err(map_db)?,
                 description: row.try_get("description").map_err(map_db)?,
+                category_id: row.try_get("category_id").map_err(map_db)?,
                 legs: legs_by_transaction.remove(&id).unwrap_or_default(),
             });
         }
@@ -401,16 +399,17 @@ impl TransactionStore for SqliteStore {
     }
 
     async fn get_transaction(&self, id: i64) -> Result<Option<Transaction>, StoreError> {
-        let row = sqlx::query("SELECT id, date, description FROM transactions WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(map_db)?;
+        let row =
+            sqlx::query("SELECT id, date, description, category_id FROM transactions WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&self.pool)
+                .await
+                .map_err(map_db)?;
         let Some(row) = row else {
             return Ok(None);
         };
         let leg_rows = sqlx::query(
-            "SELECT id, transaction_id, account_id, amount_cents, category_id
+            "SELECT id, transaction_id, account_id, amount_cents
              FROM legs WHERE transaction_id = ? ORDER BY id",
         )
         .bind(id)
@@ -425,6 +424,7 @@ impl TransactionStore for SqliteStore {
             id,
             date: row.try_get("date").map_err(map_db)?,
             description: row.try_get("description").map_err(map_db)?,
+            category_id: row.try_get("category_id").map_err(map_db)?,
             legs,
         }))
     }
@@ -435,11 +435,12 @@ impl TransactionStore for SqliteStore {
 
         let timestamp = now();
         let result = sqlx::query(
-            "INSERT INTO transactions (date, description, created_at, updated_at)
-             VALUES (?, ?, ?, ?)",
+            "INSERT INTO transactions (date, description, category_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?)",
         )
         .bind(&new.date)
         .bind(&new.description)
+        .bind(new.category_id)
         .bind(&timestamp)
         .bind(&timestamp)
         .execute(&mut *db)
@@ -451,8 +452,9 @@ impl TransactionStore for SqliteStore {
 
         Ok(Transaction {
             id,
-            date: new.date,
-            description: new.description,
+            date: new.date.clone(),
+            description: new.description.clone(),
+            category_id: new.category_id,
             legs,
         })
     }
@@ -474,10 +476,11 @@ impl TransactionStore for SqliteStore {
         validate_references(&mut db, &new).await?;
 
         sqlx::query(
-            "UPDATE transactions SET date = ?, description = ?, updated_at = ? WHERE id = ?",
+            "UPDATE transactions SET date = ?, description = ?, category_id = ?, updated_at = ? WHERE id = ?",
         )
         .bind(&new.date)
         .bind(&new.description)
+        .bind(new.category_id)
         .bind(now())
         .bind(id)
         .execute(&mut *db)
@@ -493,8 +496,9 @@ impl TransactionStore for SqliteStore {
 
         Ok(Some(Transaction {
             id,
-            date: new.date,
-            description: new.description,
+            date: new.date.clone(),
+            description: new.description.clone(),
+            category_id: new.category_id,
             legs,
         }))
     }
@@ -506,45 +510,6 @@ impl TransactionStore for SqliteStore {
             .await
             .map_err(map_db)?;
         Ok(result.rows_affected() > 0)
-    }
-
-    async fn set_leg_category(
-        &self,
-        leg_id: i64,
-        category_id: Option<i64>,
-    ) -> Result<Option<Leg>, StoreError> {
-        let row = sqlx::query(
-            "SELECT id, transaction_id, account_id, amount_cents, category_id
-             FROM legs WHERE id = ?",
-        )
-        .bind(leg_id)
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(map_db)?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let mut leg = leg_from_row(&row)?;
-        if let Some(category_id) = category_id {
-            let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM categories WHERE id = ?")
-                .bind(category_id)
-                .fetch_one(&self.pool)
-                .await
-                .map_err(map_db)?;
-            if count == 0 {
-                return Err(StoreError::Invalid(format!(
-                    "category {category_id} does not exist"
-                )));
-            }
-        }
-        sqlx::query("UPDATE legs SET category_id = ? WHERE id = ?")
-            .bind(category_id)
-            .bind(leg_id)
-            .execute(&self.pool)
-            .await
-            .map_err(map_db)?;
-        leg.category_id = category_id;
-        Ok(Some(leg))
     }
 
     async fn account_balances(&self) -> Result<Vec<(i64, i64)>, StoreError> {
@@ -570,15 +535,20 @@ impl TransactionStore for SqliteStore {
         from: Option<&str>,
         to: Option<&str>,
     ) -> Result<Vec<(i64, i64)>, StoreError> {
+        // Wallet impact: only legs on wallet accounts move net worth, so a
+        // category total is the sum of those legs (0 for internal moves and
+        // external-to-external transactions, which still get a row).
         let rows = sqlx::query(
-            "SELECT l.category_id AS category_id, SUM(l.amount_cents) AS total
-             FROM legs l
-             JOIN transactions t ON t.id = l.transaction_id
-             WHERE l.category_id IS NOT NULL
+            "SELECT t.category_id AS category_id,
+                    COALESCE(SUM(CASE WHEN a.kind = 'wallet' THEN l.amount_cents END), 0) AS total
+             FROM transactions t
+             LEFT JOIN legs l ON l.transaction_id = t.id
+             LEFT JOIN accounts a ON a.id = l.account_id
+             WHERE t.category_id IS NOT NULL
                AND (? IS NULL OR t.date >= ?)
                AND (? IS NULL OR t.date <= ?)
-             GROUP BY l.category_id
-             ORDER BY l.category_id",
+             GROUP BY t.category_id
+             ORDER BY t.category_id",
         )
         .bind(from)
         .bind(from)
