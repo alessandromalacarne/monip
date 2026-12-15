@@ -36,6 +36,17 @@ describe('parseToCents', () => {
       expect(parseToCents(input)).toBeNull();
     }
   );
+
+  it('accepts the largest safe cent amount exactly', () => {
+    expect(parseToCents('90071992547409,91')).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
+  it.each(['90071992547409,92', '90071992547409,93', '999999999999999999,99', '-90071992547409,92'])(
+    'rejects %j beyond the safe-integer cent range instead of rounding',
+    (input) => {
+      expect(parseToCents(input)).toBeNull();
+    }
+  );
 });
 
 describe('centsToDecimalInput', () => {

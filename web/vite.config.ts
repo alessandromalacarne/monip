@@ -3,6 +3,9 @@ import { sveltekit } from '@sveltejs/kit/vite';
 import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  // Vitest must resolve Svelte's browser build (mount) instead of the
+  // server build; production builds keep default conditions.
+  resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
   plugins: [
     sveltekit({
       adapter: adapter({
