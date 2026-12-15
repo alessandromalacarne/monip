@@ -6,6 +6,10 @@ field). A minimal web UI (token gate, dashboard, accounts, categories,
 transaction entry) lives in `web/` and is served by the API server when
 built; there is no CLI yet.
 
+> Experimental: Monip is an experimental finance manager with no stable
+> API or database format. Breaking changes may land without migrations —
+> delete and recreate your database when upgrading.
+
 ## Run
 
 ```bash
