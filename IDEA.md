@@ -58,6 +58,8 @@
 
 - **Rust**
 - **Axum** web framework, **SQLx** for persistence, **SQLite** for now.
+- **SvelteKit** frontend in `web/` (static adapter, SPA mode), served by
+  Axum from `MONIP_WEB_DIR` (default `web/dist`).
 - Persistence modularized behind repository traits so switching to Postgres
   later is a localized change.
 - Development environment on NixOS via `flake.nix` (cargo, rustc, rustfmt,
