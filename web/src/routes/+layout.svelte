@@ -28,6 +28,12 @@
         Transactions
       </a>
       <a
+        href="/operation"
+        aria-current={page.url.pathname === '/operation' ? 'page' : undefined}
+      >
+        Operation
+      </a>
+      <a
         href="/accounts"
         aria-current={page.url.pathname === '/accounts' ? 'page' : undefined}
       >

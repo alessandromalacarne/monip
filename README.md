@@ -58,7 +58,11 @@ the same credential the API itself requires. Frontend checks:
 The Transactions page lists transfers ("R$ 45,90 · Wallet → Padaria")
 and creates, edits, and deletes them through a simple
 amount/from/to form (amounts typed as positive decimals such as `12,50`;
-the two signed legs are built internally). Accounts and categories have
+the two signed legs are built internally). The Operation page (`/operation`)
+is a faster POS-style alternative: a full-screen terminal screen where
+typed digits build the amount in cents (`1250` → `R$ 12,50`), then From and
+To accounts are picked (tap or press the account number), details are
+optional, and Confirm operation creates the same transfer. Accounts and categories have
 their own pages; deleting an account used by a transaction is refused,
 and deleting a category clears it from transactions.
 
