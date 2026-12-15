@@ -20,6 +20,10 @@ struct Api {
 
 impl Api {
     async fn new() -> Self {
+        Self::with_web_dir(None).await
+    }
+
+    async fn with_web_dir(web_dir: Option<&str>) -> Self {
         let store = Arc::new(
             SqliteStore::connect("sqlite::memory:")
                 .await
@@ -28,7 +32,10 @@ impl Api {
         let accounts: Arc<dyn AccountStore> = store.clone();
         let categories: Arc<dyn CategoryStore> = store.clone();
         let transactions: Arc<dyn TransactionStore> = store;
-        let state = AppState::new(accounts, categories, transactions, TOKEN.to_string());
+        let mut state = AppState::new(accounts, categories, transactions, TOKEN.to_string());
+        if let Some(web_dir) = web_dir {
+            state = state.with_web_dir(web_dir.to_string());
+        }
         Self { app: router(state) }
     }
 
@@ -69,6 +76,32 @@ impl Api {
             Some(serde_json::from_slice(&bytes).expect("json body"))
         };
         (status, value)
+    }
+
+    async fn get_raw(&self, uri: &str) -> (StatusCode, String) {
+        let response = self
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::GET)
+                    .uri(uri)
+                    .body(Body::empty())
+                    .expect("request"),
+            )
+            .await
+            .expect("response");
+        let status = response.status();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("collect body")
+            .to_bytes();
+        (
+            status,
+            String::from_utf8(bytes.to_vec()).expect("utf8 body"),
+        )
     }
 
     async fn get(&self, uri: &str) -> (StatusCode, Option<Value>) {
@@ -691,4 +724,42 @@ async fn dashboard_category_totals_use_wallet_impact() {
     assert_eq!(total("Salary"), 300_000);
     assert_eq!(total("Internal"), 0);
     assert_eq!(total("External only"), 0);
+}
+
+fn web_dir_fixture(name: &str) -> std::path::PathBuf {
+    std::env::temp_dir().join(format!("monip-web-test-{}-{name}", std::process::id()))
+}
+
+#[tokio::test]
+async fn serves_web_ui_with_spa_fallback_without_shadowing_api() {
+    let web_dir = web_dir_fixture("present");
+    let _ = std::fs::remove_dir_all(&web_dir);
+    std::fs::create_dir_all(&web_dir).expect("create web dir");
+    std::fs::write(web_dir.join("index.html"), "monip-ui-shell").expect("write index.html");
+
+    let api = Api::with_web_dir(Some(web_dir.to_str().unwrap())).await;
+
+    let (status, body) = api.get_raw("/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("monip-ui-shell"), "{body}");
+
+    let (status, body) = api.get_raw("/login").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("monip-ui-shell"), "{body}");
+
+    let (status, _) = api.send(Method::GET, "/api/accounts", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let _ = std::fs::remove_dir_all(&web_dir);
+}
+
+#[tokio::test]
+async fn missing_web_dir_means_api_only_root_404() {
+    let web_dir = web_dir_fixture("absent");
+    let _ = std::fs::remove_dir_all(&web_dir);
+
+    let api = Api::with_web_dir(Some(web_dir.to_str().unwrap())).await;
+
+    let (status, _) = api.get_raw("/").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -11,7 +11,7 @@
     in {
       devShells = forEachSystem (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc rustfmt clippy ];
+          packages = with pkgs; [ cargo rustc rustfmt clippy nodejs ];
         };
       });
     };

@@ -21,7 +21,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let accounts: Arc<dyn AccountStore> = store.clone();
     let categories: Arc<dyn CategoryStore> = store.clone();
     let transactions: Arc<dyn TransactionStore> = store;
-    let state = AppState::new(accounts, categories, transactions, config.token.clone());
+    let state = AppState::new(accounts, categories, transactions, config.token.clone())
+        .with_web_dir(config.web_dir.clone());
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
     println!("listening on {}", listener.local_addr()?);
     axum::serve(listener, router(state))

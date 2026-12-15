@@ -10,13 +10,14 @@ field). No web UI or CLI yet — this is the API-only server.
 cargo run
 ```
 
-Requires three environment variables (only the first is mandatory):
+Requires these environment variables (only the first is mandatory):
 
-| Variable             | Required | Default             | Meaning                     |
-| -------------------- | -------- | ------------------- | --------------------------- |
-| `MONIP_TOKEN`        | yes      | —                   | Bearer token for `/api/*`   |
-| `MONIP_BIND`         | no       | `127.0.0.1:3000`    | Listen address              |
-| `MONIP_DATABASE_URL` | no       | `sqlite://monip.db` | SQLite database URL         |
+| Variable             | Required | Default             | Meaning                      |
+| -------------------- | -------- | ------------------- | ---------------------------- |
+| `MONIP_TOKEN`        | yes      | —                   | Bearer token for `/api/*`    |
+| `MONIP_BIND`         | no       | `127.0.0.1:3000`    | Listen address               |
+| `MONIP_DATABASE_URL` | no       | `sqlite://monip.db` | SQLite database URL          |
+| `MONIP_WEB_DIR`      | no       | `web/dist`          | Built web UI directory       |
 
 The server refuses to start without a non-empty `MONIP_TOKEN`. The SQLite
 file is created if missing, and the schema in `migrations/0001_init.sql`

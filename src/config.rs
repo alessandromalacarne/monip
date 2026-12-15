@@ -5,6 +5,7 @@ pub struct Config {
     pub bind: String,
     pub database_url: String,
     pub token: String,
+    pub web_dir: String,
 }
 
 impl Config {
@@ -17,10 +18,12 @@ impl Config {
         let bind = env::var("MONIP_BIND").unwrap_or_else(|_| "127.0.0.1:3000".to_string());
         let database_url =
             env::var("MONIP_DATABASE_URL").unwrap_or_else(|_| "sqlite://monip.db".to_string());
+        let web_dir = env::var("MONIP_WEB_DIR").unwrap_or_else(|_| "web/dist".to_string());
         Ok(Self {
             bind,
             database_url,
             token,
+            web_dir,
         })
     }
 }
