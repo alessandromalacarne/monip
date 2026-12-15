@@ -33,8 +33,15 @@ impl Api {
         let categories: Arc<dyn CategoryStore> = store.clone();
         let transactions: Arc<dyn TransactionStore> = store;
         let mut state = AppState::new(accounts, categories, transactions, TOKEN.to_string());
-        if let Some(web_dir) = web_dir {
-            state = state.with_web_dir(web_dir.to_string());
+        match web_dir {
+            Some(web_dir) => state = state.with_web_dir(web_dir.to_string()),
+            // Point at a guaranteed-absent dir so API-only mode never depends
+            // on whether a real web/dist happens to exist at the CWD.
+            None => {
+                let absent = web_dir_fixture("absent-default");
+                let _ = std::fs::remove_dir_all(&absent);
+                state = state.with_web_dir(absent.to_str().unwrap().to_string());
+            }
         }
         Self { app: router(state) }
     }
@@ -326,11 +333,7 @@ async fn categories_crud_and_transaction_tagging() {
             json!({ "category_id": category_id }),
         )
         .await;
-    // 404 when API-only; 405 when the SPA fallback (GET/HEAD only) answers.
-    assert!(
-        status == StatusCode::NOT_FOUND || status == StatusCode::METHOD_NOT_ALLOWED,
-        "{status}"
-    );
+    assert_eq!(status, StatusCode::NOT_FOUND, "{status}");
 
     // Unknown category on update is rejected; null clears the tag.
     let (status, _) = api
@@ -762,4 +765,75 @@ async fn missing_web_dir_means_api_only_root_404() {
 
     let (status, _) = api.get_raw("/").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn unknown_api_route_returns_json_404_not_spa_shell() {
+    // With a web build present, unknown /api/* must not fall through to the
+    // SPA shell (issue #8): they get a JSON 404 instead.
+    let web_dir = web_dir_fixture("present-unknown-api");
+    let _ = std::fs::remove_dir_all(&web_dir);
+    std::fs::create_dir_all(&web_dir).expect("create web dir");
+    std::fs::write(web_dir.join("index.html"), "monip-ui-shell").expect("write index.html");
+
+    let api = Api::with_web_dir(Some(web_dir.to_str().unwrap())).await;
+
+    let (status, body) = api.get("/api/unknown").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        body.unwrap()["error"].is_string(),
+        "expected JSON error body, got non-JSON or wrong shape"
+    );
+
+    // Unknown paths need no auth decision: there is no route to protect,
+    // and the fallback is not wrapped by the auth layer.
+    let (status, body) = api
+        .send(Method::GET, "/api/unknown", None, None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.unwrap()["error"].is_string());
+
+    // The SPA fallback still serves non-API paths.
+    let (status, body) = api.get_raw("/login").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("monip-ui-shell"), "{body}");
+
+    let _ = std::fs::remove_dir_all(&web_dir);
+
+    // API-only mode answers unknown /api paths the same way.
+    let api = Api::new().await;
+    let (status, body) = api.get("/api/unknown").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(body.unwrap()["error"].is_string());
+}
+
+#[tokio::test]
+async fn transaction_payload_rejects_unknown_fields() {
+    let api = Api::new().await;
+    let wallet = api.account("Wallet", "wallet").await;
+    let payee = api.account("Padaria", "external").await;
+
+    // Legacy per-leg category_id must be rejected, not silently dropped.
+    let legacy_leg = json!({
+        "date": "2026-01-10",
+        "description": "Bread",
+        "legs": [
+            { "account_id": wallet, "amount_cents": -500, "category_id": 1 },
+            { "account_id": payee, "amount_cents": 500 },
+        ],
+    });
+    let (status, _) = api.post("/api/transactions", legacy_leg).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let extra_top_level = json!({
+        "date": "2026-01-10",
+        "description": "Bread",
+        "memo": "unknown field",
+        "legs": [
+            { "account_id": wallet, "amount_cents": -500 },
+            { "account_id": payee, "amount_cents": 500 },
+        ],
+    });
+    let (status, _) = api.post("/api/transactions", extra_top_level).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
