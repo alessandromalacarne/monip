@@ -3,7 +3,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use axum::routing::{get, put};
+use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
@@ -17,7 +17,6 @@ pub struct Leg {
     pub transaction_id: i64,
     pub account_id: i64,
     pub amount_cents: i64,
-    pub category_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -25,6 +24,7 @@ pub struct Transaction {
     pub id: i64,
     pub date: String,
     pub description: String,
+    pub category_id: Option<i64>,
     pub legs: Vec<Leg>,
 }
 
@@ -32,14 +32,14 @@ pub struct Transaction {
 pub struct NewLeg {
     pub account_id: i64,
     pub amount_cents: i64,
-    #[serde(default)]
-    pub category_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewTransaction {
     pub date: String,
     pub description: String,
+    #[serde(default)]
+    pub category_id: Option<i64>,
     #[serde(default)]
     pub legs: Vec<NewLeg>,
 }
@@ -51,8 +51,11 @@ impl NewTransaction {
         if description.is_empty() {
             return Err("description must not be empty".to_string());
         }
-        if self.legs.len() < 2 {
-            return Err("a transaction must have at least two legs".to_string());
+        if self.legs.len() != 2 {
+            return Err("a transaction must have exactly two legs".to_string());
+        }
+        if self.legs[0].account_id == self.legs[1].account_id {
+            return Err("legs must use different accounts".to_string());
         }
 
         let mut total: i64 = 0;
@@ -71,6 +74,7 @@ impl NewTransaction {
         Ok(Self {
             date,
             description,
+            category_id: self.category_id,
             legs: self.legs,
         })
     }
@@ -87,11 +91,6 @@ pub trait TransactionStore: Send + Sync {
         new: NewTransaction,
     ) -> Result<Option<Transaction>, StoreError>;
     async fn delete_transaction(&self, id: i64) -> Result<bool, StoreError>;
-    async fn set_leg_category(
-        &self,
-        leg_id: i64,
-        category_id: Option<i64>,
-    ) -> Result<Option<Leg>, StoreError>;
 
     async fn account_balances(&self) -> Result<Vec<(i64, i64)>, StoreError>;
     async fn category_totals(
@@ -113,14 +112,7 @@ pub fn router(transactions: Arc<dyn TransactionStore>) -> Router {
                 .put(update_transaction)
                 .delete(delete_transaction),
         )
-        .route("/legs/{id}/category", put(set_leg_category))
         .with_state(transactions)
-}
-
-#[derive(Deserialize)]
-struct LegCategoryPayload {
-    #[serde(default)]
-    category_id: Option<i64>,
 }
 
 async fn list_transactions(
@@ -173,18 +165,6 @@ async fn delete_transaction(
     }
 }
 
-async fn set_leg_category(
-    State(transactions): State<Arc<dyn TransactionStore>>,
-    Path(id): Path<i64>,
-    ApiJson(payload): ApiJson<LegCategoryPayload>,
-) -> Result<Json<Leg>, AppError> {
-    transactions
-        .set_leg_category(id, payload.category_id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found(format!("leg {id} not found")))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,7 +176,6 @@ mod tests {
             .map(|(index, amount)| NewLeg {
                 account_id: (index + 1) as i64,
                 amount_cents: *amount,
-                category_id: None,
             })
             .collect()
     }
@@ -205,6 +184,7 @@ mod tests {
         NewTransaction {
             date: date.to_string(),
             description: description.to_string(),
+            category_id: None,
             legs: legs(amounts),
         }
     }
@@ -237,6 +217,19 @@ mod tests {
                 .is_err()
         );
         assert!(new_tx("2026-1-10", "X", &[-500, 500]).normalized().is_err());
+    }
+
+    #[test]
+    fn normalized_rejects_three_legs_and_same_account_twice() {
+        assert!(
+            new_tx("2026-01-10", "X", &[-500, 300, 200])
+                .normalized()
+                .is_err()
+        );
+
+        let mut same_account = new_tx("2026-01-10", "X", &[-500, 500]);
+        same_account.legs[1].account_id = same_account.legs[0].account_id;
+        assert!(same_account.normalized().is_err());
     }
 
     #[test]

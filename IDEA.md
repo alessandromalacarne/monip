@@ -12,7 +12,7 @@
     interaction idea.
   - Auto-assignment by rules is a possible future feature, not built in v1.
 - **Wallet-to-wallet design.** Money moves between wallets, modelled as
-  double-entry: every transaction has two or more **legs** (signed amounts that
+  double-entry: every transaction has exactly two **legs** (signed amounts that
   sum to zero), stored explicitly.
   - Credit card is a wallet with negative balance (debt); paying the bill is a
     normal wallet-to-wallet transfer.
@@ -32,8 +32,9 @@
     the outside world counterpart of a movement;
   - **equity** (e.g. "Opening balances"): source of initial balances and
     adjustments.
-- Categories are **tags** attached to legs for classification/reporting; no
-  category accounts. Flat categories in v1 (no hierarchy yet).
+- Categories are **tags** attached to the transaction for
+  classification/reporting; no category accounts. Flat categories in v1
+  (no hierarchy yet).
 - Rules (future idea, not in v1): auto-assign account target (counterparty)
   and category from the description, with manual override.
 - Single currency in v1: BRL, amounts stored as integer cents.

@@ -47,17 +47,17 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
   (case-sensitively: `Food` and `food` can coexist). Deleting an account
   used by a transaction returns `409`.
 - `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/{id}` —
-  flat categories (tags). Deleting a category clears the tag from legs.
+  flat categories (tags). Deleting a category clears it from transactions.
 - `GET/POST /api/transactions`, `GET/PUT/DELETE /api/transactions/{id}` —
-  legs are signed `amount_cents` per account; they must number at least
-  two, be non-zero, and sum to zero. `PUT` fully replaces date,
-  description, and legs (leg ids change).
-- `PUT /api/legs/{id}/category` with `{"category_id": <id>|null}` —
-  tag or untag one leg.
+  a transfer between two accounts: exactly two legs on different accounts,
+  signed `amount_cents`, non-zero, summing to zero. The payload also
+  carries the transaction's `category_id` (`<id>|null`). `PUT` fully
+  replaces date, description, category, and legs (leg ids change).
 - `GET /api/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD` — account balances
   and `net_worth_cents` (wallet accounts only) are all-time;
-  `from`/`to` filter only `category_totals`, which sum signed leg
-  amounts (spending tagged on a wallet leg appears negative).
+  `from`/`to` filter only `category_totals`, which sum the wallet-account
+  legs of each category's transactions (wallet impact: spending appears
+  negative, income positive, own-account moves zero).
 
 Errors are JSON `{"error": "..."}` with status `401` (unauthorized),
 `404`, `409` (conflict), `422` (validation), or `500`.
