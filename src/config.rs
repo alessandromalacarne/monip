@@ -1,11 +1,20 @@
 use std::env;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PluggyConfig {
+    pub client_id: String,
+    pub client_secret: String,
+    pub item_id: String,
+    pub base_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Config {
     pub bind: String,
     pub database_url: String,
     pub token: String,
     pub web_dir: String,
+    pub pluggy: Option<PluggyConfig>,
 }
 
 impl Config {
@@ -24,6 +33,52 @@ impl Config {
             database_url,
             token,
             web_dir,
+            pluggy: pluggy_from_env()?,
         })
     }
 }
+
+fn non_empty_var(name: &str) -> Option<String> {
+    env::var(name)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+}
+
+fn pluggy_from_env() -> Result<Option<PluggyConfig>, String> {
+    pluggy_from_vars(
+        non_empty_var("MONIP_PLUGGY_CLIENT_ID"),
+        non_empty_var("MONIP_PLUGGY_CLIENT_SECRET"),
+        non_empty_var("MONIP_PLUGGY_ITEM_ID"),
+        non_empty_var("MONIP_PLUGGY_BASE_URL"),
+    )
+}
+
+fn pluggy_from_vars(
+    client_id: Option<String>,
+    client_secret: Option<String>,
+    item_id: Option<String>,
+    base_url: Option<String>,
+) -> Result<Option<PluggyConfig>, String> {
+    if client_id.is_none() && client_secret.is_none() && item_id.is_none() {
+        return Ok(None);
+    }
+    let (Some(client_id), Some(client_secret), Some(item_id)) = (client_id, client_secret, item_id)
+    else {
+        return Err(
+            "MONIP_PLUGGY_CLIENT_ID, MONIP_PLUGGY_CLIENT_SECRET and MONIP_PLUGGY_ITEM_ID must be set together"
+                .to_string(),
+        );
+    };
+    let base_url = base_url
+        .unwrap_or_else(|| "https://api.pluggy.ai".to_string())
+        .trim_end_matches('/')
+        .to_string();
+    Ok(Some(PluggyConfig {
+        client_id,
+        client_secret,
+        item_id,
+        base_url,
+    }))
+}
+
