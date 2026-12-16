@@ -252,3 +252,146 @@ impl PluggyApi for HttpPluggyClient {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use axum::extract::{Query, State};
+    use axum::http::HeaderMap;
+    use axum::routing::{get, post};
+    use axum::{Json, Router};
+    use std::collections::HashMap;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use super::*;
+
+    struct MockState {
+        auth_calls: AtomicUsize,
+    }
+
+    async fn auth(
+        State(state): State<Arc<MockState>>,
+        Json(body): Json<serde_json::Value>,
+    ) -> Json<serde_json::Value> {
+        state.auth_calls.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(body["clientId"], "cid");
+        assert_eq!(body["clientSecret"], "s3cr3t");
+        Json(serde_json::json!({ "apiKey": "test-api-key" }))
+    }
+
+    fn require_key(headers: &HeaderMap) {
+        assert_eq!(
+            headers.get("x-api-key").and_then(|v| v.to_str().ok()),
+            Some("test-api-key")
+        );
+    }
+
+    async fn accounts(
+        headers: HeaderMap,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        require_key(&headers);
+        assert_eq!(query["itemId"], "item-1");
+        Json(serde_json::json!({
+            "page": 1,
+            "total": 1,
+            "totalPages": 1,
+            "results": [{
+                "id": "acc-1",
+                "type": "BANK",
+                "subtype": "CHECKING_ACCOUNT",
+                "name": "Conta Mercado Pago",
+                "currencyCode": "BRL"
+            }]
+        }))
+    }
+
+    async fn transactions(
+        headers: HeaderMap,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        require_key(&headers);
+        assert_eq!(query["accountId"], "acc-1");
+        if query.contains_key("after") {
+            Json(serde_json::json!({
+                "results": [{
+                    "id": "tx-2",
+                    "providerId": "prov-2",
+                    "description": "second page",
+                    "amount": -5.0,
+                    "date": "2026-01-11T15:00:00.000Z",
+                    "currencyCode": "BRL",
+                    "status": "POSTED",
+                    "accountId": "acc-1",
+                    "paymentData": { "payer": null, "receiver": { "name": "Padaria" }, "paymentMethod": "PIX" }
+                }],
+                "next": null
+            }))
+        } else {
+            assert_eq!(query["dateFrom"], "2026-01-01");
+            assert_eq!(query["dateTo"], "2026-01-31");
+            Json(serde_json::json!({
+                "results": [{
+                    "id": "tx-1",
+                    "providerId": "prov-1",
+                    "description": "first page",
+                    "amount": 100.0,
+                    "date": "2026-01-10T15:00:00.000Z",
+                    "currencyCode": "BRL",
+                    "status": "POSTED",
+                    "accountId": "acc-1",
+                    "paymentData": { "payer": { "name": "João Silva" }, "receiver": null, "paymentMethod": "PIX" }
+                }],
+                "next": "?accountId=acc-1&after=cursor-1"
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn client_authenticates_caches_key_and_follows_cursor() {
+        let state = Arc::new(MockState {
+            auth_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth))
+            .route("/accounts", get(accounts))
+            .route("/v2/transactions", get(transactions))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let accounts = client.accounts("item-1").await.unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].account_type, "BANK");
+        assert_eq!(accounts[0].currency_code.as_deref(), Some("BRL"));
+
+        let txs = client
+            .transactions("acc-1", "2026-01-01", "2026-01-31")
+            .await
+            .unwrap();
+        assert_eq!(txs.len(), 2);
+        assert_eq!(txs[0].provider_id.as_deref(), Some("prov-1"));
+        assert_eq!(
+            txs[1]
+                .payment_data
+                .as_ref()
+                .unwrap()
+                .receiver
+                .as_ref()
+                .unwrap()
+                .name
+                .as_deref(),
+            Some("Padaria")
+        );
+        // One /auth call served both requests (2h key cached with margin).
+        assert_eq!(state.auth_calls.load(Ordering::SeqCst), 1);
+    }
+}

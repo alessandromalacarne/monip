@@ -82,3 +82,23 @@ fn pluggy_from_vars(
     }))
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pluggy_env_vars_must_be_set_together() {
+        assert_eq!(pluggy_from_vars(None, None, None, None).unwrap(), None);
+        assert!(pluggy_from_vars(None, None, Some("item-1".to_string()), None).is_err());
+
+        let config = pluggy_from_vars(
+            Some("cid".to_string()),
+            Some("secret".to_string()),
+            Some("item-1".to_string()),
+            Some("https://example.invalid/".to_string()),
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(config.base_url, "https://example.invalid");
+    }
+}
