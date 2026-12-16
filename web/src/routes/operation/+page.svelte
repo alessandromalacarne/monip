@@ -40,11 +40,15 @@
 
   onMount(loadAll);
 
-  async function save(transaction: NewTransaction) {
+  async function save(transaction: NewTransaction): Promise<boolean> {
     try {
       await api.createTransaction(transaction);
+      return true;
     } catch (err) {
-      if (await handleUnauthorized(err)) return;
+      // Handled 401 (token cleared, redirecting to login): report "not
+      // saved" instead of resolving as success, so the screen does not
+      // advance to Approved for a transfer that never happened.
+      if (await handleUnauthorized(err)) return false;
       throw err;
     }
   }

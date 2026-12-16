@@ -5,6 +5,7 @@
   --surface: #ffffff;
   --background: #f6f5f1;
   --accent: #175e3a;
+  --error: #b3261e;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -14,6 +15,7 @@
     --surface: #1d1c19;
     --background: #141311;
     --accent: #5fc184;
+    --error: #ff8a80;
   }
 }
 
@@ -127,6 +129,6 @@ input:disabled {
 }
 
 .error {
-  color: #b3261e;
+  color: var(--error);
   font-weight: 600;
 }

@@ -161,8 +161,8 @@
 
 <style>
   .danger {
-    border-color: #b3261e;
-    color: #b3261e;
+    border-color: var(--error);
+    color: var(--error);
     font-weight: 700;
   }
 </style>
