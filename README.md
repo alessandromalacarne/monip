@@ -18,16 +18,21 @@ cargo run
 
 Requires these environment variables (only the first is mandatory):
 
-| Variable             | Required | Default             | Meaning                      |
-| -------------------- | -------- | ------------------- | ---------------------------- |
-| `MONIP_TOKEN`        | yes      | —                   | Bearer token for `/api/*`    |
-| `MONIP_BIND`         | no       | `127.0.0.1:3000`    | Listen address               |
-| `MONIP_DATABASE_URL` | no       | `sqlite://monip.db` | SQLite database URL          |
-| `MONIP_WEB_DIR`      | no       | `web/dist`          | Built web UI directory       |
+| Variable                    | Required | Default                  | Meaning                                          |
+| --------------------------- | -------- | ------------------------ | ------------------------------------------------ |
+| `MONIP_TOKEN`               | yes      | —                        | Bearer token for `/api/*`                        |
+| `MONIP_BIND`                | no       | `127.0.0.1:3000`         | Listen address                                   |
+| `MONIP_DATABASE_URL`        | no       | `sqlite://monip.db`      | SQLite database URL                              |
+| `MONIP_WEB_DIR`             | no       | `web/dist`               | Built web UI directory                           |
+| `MONIP_PLUGGY_CLIENT_ID`    | no       | —                        | Pluggy app client id (Pluggy sync, all-or-nothing) |
+| `MONIP_PLUGGY_CLIENT_SECRET`| no       | —                        | Pluggy app client secret (expires after 180 days; rotate in the dashboard) |
+| `MONIP_PLUGGY_ITEM_ID`      | no       | —                        | Pluggy item (connection) id to sync              |
+| `MONIP_PLUGGY_BASE_URL`     | no       | `https://api.pluggy.ai`  | Pluggy API base URL                              |
 
 The server refuses to start without a non-empty `MONIP_TOKEN`. The SQLite
-file is created if missing, and the schema in `migrations/0001_init.sql`
-is applied (idempotently) on startup.
+file is created if missing, and the versioned migrations in `migrations/`
+are applied on startup (tracked in `_sqlx_migrations`); a database whose
+shape matches no supported version is rejected with recreate guidance.
 
 ## Web UI
 
@@ -102,6 +107,45 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
   `from`/`to` filter only `category_totals`, which sum the wallet-account
   legs of each category's transactions (wallet impact: spending appears
   negative, income positive, own-account moves zero).
+- `GET /api/pluggy/accounts` and `POST /api/pluggy/sync` — Pluggy import
+  (see below). Both return `422` when none of the `MONIP_PLUGGY_*`
+  variables is set; setting only some of them makes the server refuse
+  to start.
+
+### Pluggy sync
+
+With the three `MONIP_PLUGGY_*` variables set, Monip can import
+transactions from a Pluggy connection. For personal use, the free path is
+[Meu Pluggy](https://meu.pluggy.ai): authorize Mercado Pago there, then in
+the Pluggy dashboard (`Applications → your app → Demo`) connect the
+`MeuPluggy` connector once and copy the resulting item id; use your app's
+client id/secret. The authorization lasts one year and must be renewed in
+the dashboard — a renewal may give the connection a new item id, which
+means updating `MONIP_PLUGGY_ITEM_ID` (already-imported transactions are
+not re-imported; dedup uses the institution's `providerId` when present).
+
+```
+GET  /api/pluggy/accounts   — Pluggy accounts of the configured item,
+                              with their Pluggy ids and types
+POST /api/pluggy/sync {
+  "wallet_account_id": 1,          — Monip wallet account to import into
+  "pluggy_account_id": "<uuid>",   — Pluggy BANK account id (from above)
+  "date_from": "2026-01-01",       — optional; default: 90 days before date_to
+  "date_to":   "2026-03-31"        — optional; default: today
+}
+→ { "created": n, "duplicates": n, "skipped_pending": n,
+    "skipped_no_counterparty": n, "skipped_unsupported": n }
+```
+
+Only `POSTED` transactions of `BANK` accounts are imported. Each becomes a
+transaction with a wallet leg (signed amount) and an opposite external leg
+on an external account named after the counterparty (Pluggy `paymentData`
+payer/receiver, or merchant). Rows without a counterparty name are skipped
+and counted, not imported. Credit-card accounts are listed by
+`/api/pluggy/accounts` but rejected by sync. Re-running a sync over the
+same window is safe: duplicates are detected by Pluggy's `providerId`
+(Open Finance) or transaction id and counted, not re-created. Categories
+are never assigned by sync; tag the transaction manually afterwards.
 
 Errors are JSON `{"error": "..."}` with status `401` (unauthorized),
 `404`, `409` (conflict), `422` (validation), or `500`.
