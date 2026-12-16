@@ -511,6 +511,54 @@ impl TransactionStore for SqliteStore {
         })
     }
 
+    async fn create_imported_transaction(
+        &self,
+        source: &str,
+        external_id: &str,
+        new: NewTransaction,
+    ) -> Result<Option<Transaction>, StoreError> {
+        let mut db = self.pool.begin().await.map_err(map_db)?;
+        let existing: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM transactions WHERE source = ? AND external_id = ?",
+        )
+        .bind(source)
+        .bind(external_id)
+        .fetch_one(&mut *db)
+        .await
+        .map_err(map_db)?;
+        if existing > 0 {
+            return Ok(None);
+        }
+        validate_references(&mut db, &new).await?;
+
+        let timestamp = now();
+        let result = sqlx::query(
+            "INSERT INTO transactions (date, description, category_id, source, external_id, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&new.date)
+        .bind(&new.description)
+        .bind(new.category_id)
+        .bind(source)
+        .bind(external_id)
+        .bind(&timestamp)
+        .bind(&timestamp)
+        .execute(&mut *db)
+        .await
+        .map_err(map_db)?;
+        let id = result.last_insert_rowid();
+        let legs = insert_legs(&mut db, id, &new.legs).await?;
+        db.commit().await.map_err(map_db)?;
+
+        Ok(Some(Transaction {
+            id,
+            date: new.date.clone(),
+            description: new.description.clone(),
+            category_id: new.category_id,
+            legs,
+        }))
+    }
+
     async fn update_transaction(
         &self,
         id: i64,

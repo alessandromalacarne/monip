@@ -87,6 +87,14 @@ pub trait TransactionStore: Send + Sync {
     async fn list_transactions(&self) -> Result<Vec<Transaction>, StoreError>;
     async fn get_transaction(&self, id: i64) -> Result<Option<Transaction>, StoreError>;
     async fn create_transaction(&self, new: NewTransaction) -> Result<Transaction, StoreError>;
+    /// Creates an imported transaction unless one already exists for
+    /// (`source`, `external_id`); returns `None` when it was a duplicate.
+    async fn create_imported_transaction(
+        &self,
+        source: &str,
+        external_id: &str,
+        new: NewTransaction,
+    ) -> Result<Option<Transaction>, StoreError>;
     async fn update_transaction(
         &self,
         id: i64,
