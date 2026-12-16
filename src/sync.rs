@@ -365,3 +365,90 @@ fn external_id(tx: &PluggyTransaction) -> String {
         .unwrap_or_else(|| tx.id.clone())
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pluggy::PaymentData;
+
+    fn sample(amount: f64) -> PluggyTransaction {
+        PluggyTransaction {
+            id: "tx-1".to_string(),
+            amount,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn amount_to_cents_converts_exact_brl_amounts() {
+        assert_eq!(amount_to_cents(100.00), Some(10000));
+        assert_eq!(amount_to_cents(-25.90), Some(-2590));
+        assert_eq!(amount_to_cents(212.45), Some(21245));
+        assert_eq!(amount_to_cents(0.01), Some(1));
+        assert_eq!(amount_to_cents(10.005), None);
+        assert_eq!(amount_to_cents(f64::NAN), None);
+    }
+
+    #[test]
+    fn pluggy_date_uses_brazilian_calendar_date() {
+        assert_eq!(
+            pluggy_date("2026-01-10T15:00:00.000Z"),
+            Some("2026-01-10".to_string())
+        );
+        assert_eq!(
+            pluggy_date("2026-01-10T01:00:00.000Z"),
+            Some("2026-01-09".to_string())
+        );
+        assert_eq!(pluggy_date("2026-01-10"), Some("2026-01-10".to_string()));
+        assert_eq!(pluggy_date("not-a-date"), None);
+    }
+
+    #[test]
+    fn counterparty_comes_from_payer_for_credits_and_receiver_for_debits() {
+        let mut credit = sample(50.0);
+        credit.payment_data = Some(PaymentData {
+            payer: Some(crate::pluggy::Party {
+                name: Some("  Ana   Souza ".to_string()),
+            }),
+            receiver: Some(crate::pluggy::Party {
+                name: Some("Wrong Side".to_string()),
+            }),
+            payment_method: None,
+        });
+        assert_eq!(counterparty_name(&credit), Some("Ana Souza".to_string()));
+
+        let mut debit = sample(-20.0);
+        debit.payment_data = Some(PaymentData {
+            payer: Some(crate::pluggy::Party {
+                name: Some("Wrong Side".to_string()),
+            }),
+            receiver: Some(crate::pluggy::Party {
+                name: Some("Padaria".to_string()),
+            }),
+            payment_method: None,
+        });
+        assert_eq!(counterparty_name(&debit), Some("Padaria".to_string()));
+        assert_eq!(counterparty_name(&sample(-20.0)), None);
+    }
+
+    #[test]
+    fn description_falls_back_to_method_and_counterparty() {
+        let mut tx = sample(-20.0);
+        tx.payment_data = Some(PaymentData {
+            payer: None,
+            receiver: None,
+            payment_method: Some("PIX".to_string()),
+        });
+        assert_eq!(description_for(&tx, "Padaria"), "PIX - Padaria");
+
+        tx.description = "  Compra   mercado  ".to_string();
+        assert_eq!(description_for(&tx, "Padaria"), "Compra mercado");
+    }
+
+    #[test]
+    fn external_id_prefers_provider_id() {
+        let mut tx = sample(10.0);
+        assert_eq!(external_id(&tx), "tx-1");
+        tx.provider_id = Some("prov-9".to_string());
+        assert_eq!(external_id(&tx), "prov-9");
+    }
+}
