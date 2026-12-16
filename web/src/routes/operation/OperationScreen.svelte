@@ -7,7 +7,10 @@
   interface Props {
     accounts: Account[];
     categories: Category[];
-    onSubmit: (transaction: NewTransaction) => Promise<void>;
+    // Resolves true only when the transaction was actually saved. A save
+    // that handles a failure itself (401: clear token, redirect to login)
+    // resolves false instead of throwing, so confirm does not claim success.
+    onSubmit: (transaction: NewTransaction) => Promise<boolean>;
   }
 
   let { accounts, categories, onSubmit }: Props = $props();
@@ -24,40 +27,59 @@
   let error = $state<string | null>(null);
   let submitting = $state(false);
   let amountInput = $state<HTMLInputElement>();
+  let accountQuery = $state('');
+  let accountSearchInput = $state<HTMLInputElement>();
 
   // Land on the amount field with the (real or on-screen) keyboard ready.
   $effect(() => {
     if (step === 'amount') amountInput?.focus();
+    else if (step === 'from' || step === 'to') accountSearchInput?.focus();
   });
 
   const fromAccount = $derived(accounts.find((account) => account.id === fromId));
   const toAccount = $derived(accounts.find((account) => account.id === toId));
   const toOptions = $derived(accounts.filter((account) => account.id !== fromId));
 
+  // Account search matches a case-insensitive substring of the account name.
+  function matchesAccountQuery(account: Account) {
+    const query = accountQuery.trim().toLowerCase();
+    return query === '' || account.name.toLowerCase().includes(query);
+  }
+  const visibleFromAccounts = $derived(accounts.filter(matchesAccountQuery));
+  const visibleToAccounts = $derived(toOptions.filter(matchesAccountQuery));
+
   function chooseFrom(account: Account) {
     if (submitting) return;
     fromId = account.id;
     toId = null;
+    accountQuery = '';
     step = 'to';
   }
 
   function chooseTo(account: Account) {
     if (submitting) return;
     toId = account.id;
+    accountQuery = '';
     step = 'details';
   }
 
-  // Typed digits outside the amount field (physical keyboard / numpad):
-  // on the amount step they build the value, on from/to they pick an account.
-  function pressDigit(digit: number) {
-    if (step === 'amount') {
-      if (!submitting) cents = appendDigit(cents, digit);
-    } else if (step === 'from') {
-      const account = accounts[digit - 1];
-      if (account) chooseFrom(account);
+  function chooseFirstVisibleAccount() {
+    if (submitting) return;
+    if (step === 'from') {
+      const first = visibleFromAccounts[0];
+      if (first) chooseFrom(first);
     } else if (step === 'to') {
-      const account = toOptions[digit - 1];
-      if (account) chooseTo(account);
+      const first = visibleToAccounts[0];
+      if (first) chooseTo(first);
+    }
+  }
+
+  // Typed digits outside the amount field (physical keyboard / numpad)
+  // build the amount on the amount step. Accounts are picked by name
+  // search instead of by number (#14).
+  function pressDigit(digit: number) {
+    if (step === 'amount' && !submitting) {
+      cents = appendDigit(cents, digit);
     }
   }
 
@@ -78,12 +100,14 @@
     description = '';
     date = todayIso();
     categoryId = '';
+    accountQuery = '';
     error = null;
   }
 
   function goBack() {
     if (submitting) return;
     error = null;
+    accountQuery = '';
     switch (step) {
       case 'amount':
         cents = 0;
@@ -109,7 +133,13 @@
     const input = event.currentTarget;
     const digits = input.value.replace(/\D/g, '');
     const candidate = digits === '' ? 0 : Number(digits);
-    if (candidate <= MAX_DIGIT_ENTRY_CENTS) cents = candidate;
+    if (candidate <= MAX_DIGIT_ENTRY_CENTS) {
+      cents = candidate;
+    } else {
+      // Reject the over-maximum entry visibly: without this the field would
+      // keep showing the typed digits while cents stays unchanged.
+      input.value = centsToDecimalInput(cents);
+    }
     queueMicrotask(() => {
       try {
         input.setSelectionRange(input.value.length, input.value.length);
@@ -134,7 +164,7 @@
     submitting = true;
     error = null;
     try {
-      await onSubmit({
+      const saved = await onSubmit({
         date,
         description: description.trim() || toAccount?.name || 'Transfer',
         category_id: categoryId === '' ? null : categoryId,
@@ -143,7 +173,9 @@
           { account_id: toId, amount_cents: cents }
         ]
       });
-      step = 'approved';
+      // Only a real save advances to Approved. False means the save handled
+      // the failure itself (401 redirect in flight); stay on Details.
+      if (saved) step = 'approved';
     } catch (err) {
       error = err instanceof Error ? err.message : 'Could not save transaction';
     } finally {
@@ -157,18 +189,27 @@
       target && typeof target.closest === 'function'
         ? target.closest('input, select, textarea')
         : null;
+    // Enter on a focused button or link keeps its native activation (the
+    // click); routing it to confirm() would submit from Back/Clear instead.
+    const interactive =
+      target && typeof target.closest === 'function'
+        ? target.closest('button, a')
+        : null;
     if (field) {
-      // Enter confirms from the amount field and from details text fields;
-      // other keys keep their native field behaviour.
-      if (
-        event.key === 'Enter' &&
-        field.tagName !== 'SELECT' &&
-        (step === 'amount' || step === 'details')
-      ) {
-        event.preventDefault();
-        void confirm();
-      } else if (event.key === 'Escape' && step === 'amount') {
-        clearAmount();
+      // Enter confirms from the amount/details fields and picks the first
+      // search match on the from/to steps; other keys keep their native
+      // field behaviour.
+      if (event.key === 'Enter' && field.tagName !== 'SELECT') {
+        if (step === 'amount' || step === 'details') {
+          event.preventDefault();
+          void confirm();
+        } else if (step === 'from' || step === 'to') {
+          event.preventDefault();
+          chooseFirstVisibleAccount();
+        }
+      } else if (event.key === 'Escape' && field.tagName !== 'SELECT') {
+        if (step === 'amount') clearAmount();
+        else goBack();
       }
       return;
     }
@@ -177,7 +218,7 @@
     } else if (event.key === 'Backspace') {
       event.preventDefault();
       pressBackspace();
-    } else if (event.key === 'Enter') {
+    } else if (event.key === 'Enter' && !interactive) {
       void confirm();
     } else if (event.key === 'Escape') {
       goBack();
@@ -220,16 +261,30 @@
     {:else if step === 'from'}
       <div class="step">
         <h2>From</h2>
-        <p class="hint">{formatCents(cents)} · tap an account or press its number</p>
+        <p class="hint">{formatCents(cents)} · tap an account or search by name</p>
+        <label class="account-search">
+          <span class="visually-hidden">Search accounts</span>
+          <input
+            type="search"
+            aria-label="Search accounts"
+            placeholder="Search by name"
+            autocomplete="off"
+            bind:value={accountQuery}
+            bind:this={accountSearchInput}
+            disabled={submitting}
+          />
+        </label>
+        {#if visibleFromAccounts.length === 0}
+          <p class="hint">No accounts match your search.</p>
+        {/if}
         <div class="account-list">
-          {#each accounts as account, index (account.id)}
+          {#each visibleFromAccounts as account (account.id)}
             <button
               type="button"
               class="account-option"
               onclick={() => chooseFrom(account)}
               disabled={submitting}
             >
-              <span class="account-num">{index + 1}</span>
               <span class="account-name">{account.name}</span>
               <span class="account-kind">{account.kind}</span>
             </button>
@@ -240,17 +295,31 @@
       <div class="step">
         <h2>To</h2>
         <p class="hint">
-          {formatCents(cents)} · {fromAccount?.name} → tap an account or press its number
+          {formatCents(cents)} · {fromAccount?.name} → tap an account or search by name
         </p>
+        <label class="account-search">
+          <span class="visually-hidden">Search accounts</span>
+          <input
+            type="search"
+            aria-label="Search accounts"
+            placeholder="Search by name"
+            autocomplete="off"
+            bind:value={accountQuery}
+            bind:this={accountSearchInput}
+            disabled={submitting}
+          />
+        </label>
+        {#if visibleToAccounts.length === 0}
+          <p class="hint">No accounts match your search.</p>
+        {/if}
         <div class="account-list">
-          {#each toOptions as account, index (account.id)}
+          {#each visibleToAccounts as account (account.id)}
             <button
               type="button"
               class="account-option"
               onclick={() => chooseTo(account)}
               disabled={submitting}
             >
-              <span class="account-num">{index + 1}</span>
               <span class="account-name">{account.name}</span>
               <span class="account-kind">{account.kind}</span>
             </button>
@@ -450,6 +519,16 @@
     white-space: nowrap;
   }
 
+  .account-search {
+    display: block;
+    max-width: 480px;
+    margin-top: 16px;
+  }
+
+  .account-search input {
+    width: 100%;
+  }
+
   .account-list {
     display: flex;
     flex-direction: column;
@@ -476,20 +555,6 @@
     border-color: var(--accent);
   }
 
-  .account-num {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 24px;
-    height: 24px;
-    flex: none;
-    border-radius: 999px;
-    background: var(--accent);
-    color: var(--surface);
-    font-size: 0.85rem;
-    font-weight: 700;
-  }
-
   .account-name {
     flex: 1;
     font-weight: 600;
@@ -509,7 +574,7 @@
 
   .screen-error {
     margin: 14px 0 0;
-    color: #b3261e;
+    color: var(--error);
     font-weight: 600;
   }
 

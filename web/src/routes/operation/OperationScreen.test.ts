@@ -9,7 +9,7 @@ const accounts: Account[] = [
   { id: 2, name: 'Padaria', kind: 'external' }
 ];
 
-function setup(onSubmit = vi.fn(async (_tx: NewTransaction) => {})) {
+function setup(onSubmit = vi.fn(async (_tx: NewTransaction): Promise<boolean> => true)) {
   render(OperationScreen, { props: { accounts, categories: [], onSubmit } });
   return onSubmit;
 }
@@ -93,12 +93,21 @@ describe('OperationScreen', () => {
     expect(screen.getByRole('heading', { name: 'Approved' })).toBeTruthy();
   });
 
-  it('selects from/to by pressing the account number, and Back keeps the amount', async () => {
+  it('does not pick an account by number key (number picking removed, see #14), and Back keeps the amount', async () => {
     const onSubmit = setup();
     await typeAmount('500');
     await press('Continue');
 
-    await pressKey('2'); // Padaria as origin
+    // No number badges: accounts are picked by tap until name search lands (#14).
+    expect(screen.queryByRole('button', { name: /^1 Wallet/ })).toBeNull();
+
+    await pressKey('2');
+    expect(screen.getByRole('heading', { name: 'From' })).toBeTruthy();
+
+    await press(/Wallet/);
+    expect(screen.getByRole('heading', { name: 'To' })).toBeTruthy();
+
+    await pressKey('1');
     expect(screen.getByRole('heading', { name: 'To' })).toBeTruthy();
 
     await press('Back');
@@ -113,7 +122,6 @@ describe('OperationScreen', () => {
       { account_id: 2, amount_cents: 500 }
     ]);
   });
-
   it('stays on details and shows the error when saving fails', async () => {
     setup(
       vi.fn(async (_tx: NewTransaction) => {

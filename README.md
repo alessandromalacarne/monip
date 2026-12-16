@@ -61,7 +61,7 @@ amount/from/to form (amounts typed as positive decimals such as `12,50`;
 the two signed legs are built internally). The Operation page (`/operation`)
 is a faster POS-style alternative: a full-screen terminal screen where
 typed digits build the amount in cents (`1250` → `R$ 12,50`), then From and
-To accounts are picked (tap or press the account number), details are
+To accounts are picked by tap or by searching their name, details are
 optional, and Confirm operation creates the same transfer. Accounts and categories have
 their own pages; deleting an account used by a transaction is refused,
 and deleting a category clears it from transactions.
