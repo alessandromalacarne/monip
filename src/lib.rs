@@ -6,5 +6,6 @@ pub mod dashboard;
 pub mod error;
 pub mod pluggy;
 pub mod sqlite;
+pub mod sync;
 pub mod transaction;
 pub mod validation;

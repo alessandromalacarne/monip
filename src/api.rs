@@ -14,6 +14,7 @@ use crate::account::AccountStore;
 use crate::category::CategoryStore;
 use crate::dashboard::{DashboardState, router as dashboard_router};
 use crate::error::AppError;
+use crate::sync::{PluggySync, router as sync_router};
 use crate::transaction::TransactionStore;
 use crate::{account, category, transaction};
 
@@ -24,6 +25,7 @@ pub struct AppState {
     transactions: Arc<dyn TransactionStore>,
     token: Arc<String>,
     web_dir: String,
+    pluggy_sync: Option<Arc<PluggySync>>,
 }
 
 impl AppState {
@@ -39,11 +41,17 @@ impl AppState {
             transactions,
             token: Arc::new(token),
             web_dir: "web/dist".to_string(),
+            pluggy_sync: None,
         }
     }
 
     pub fn with_web_dir(mut self, web_dir: String) -> Self {
         self.web_dir = web_dir;
+        self
+    }
+
+    pub fn with_pluggy_sync(mut self, pluggy_sync: Option<Arc<PluggySync>>) -> Self {
+        self.pluggy_sync = pluggy_sync;
         self
     }
 }
@@ -76,6 +84,7 @@ pub fn router(state: AppState) -> Router {
             categories: state.categories.clone(),
             transactions: state.transactions.clone(),
         }))
+        .merge(sync_router(state.pluggy_sync.clone()))
         // Unknown /api/* paths get a JSON 404 here instead of falling
         // through to the SPA shell below (issue #8). The fallback is not
         // wrapped by the auth layer added next: unknown paths have no
