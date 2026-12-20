@@ -25,11 +25,63 @@ impl SqliteStore {
             .max_connections(max_connections)
             .connect_with(options)
             .await?;
-        sqlx::raw_sql(include_str!("../migrations/0001_init.sql"))
-            .execute(&pool)
-            .await?;
+        ensure_supported_shape(&pool).await?;
+        sqlx::migrate!().run(&pool).await?;
+        verify_supported_shape(&pool).await?;
         Ok(Self { pool })
     }
+}
+
+/// Databases created before versioned migrations have no `_sqlx_migrations`
+/// table, and some diverged from every shipped schema (e.g. the pre-#9 model
+/// with per-leg categories). The migrations below are `IF NOT EXISTS` no-ops
+/// on those databases, so they would be silently recorded as current while
+/// keeping an unsupported shape. Reject any existing shape that is neither a
+/// fresh database, the untracked master (v1) shape, nor the migrated shape,
+/// before migrating anything.
+async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let transactions = table_columns(pool, "transactions").await?;
+    let legs = table_columns(pool, "legs").await?;
+    if transactions.is_empty() && legs.is_empty() {
+        return Ok(());
+    }
+    let has_category = transactions.iter().any(|c| c == "category_id");
+    let has_source = transactions.iter().any(|c| c == "source");
+    let has_external_id = transactions.iter().any(|c| c == "external_id");
+    let legs_have_category = legs.iter().any(|c| c == "category_id");
+    let import_columns_consistent = has_source == has_external_id;
+    if has_category && !legs_have_category && import_columns_consistent {
+        return Ok(());
+    }
+    Err(unsupported_format())
+}
+
+async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let transactions = table_columns(pool, "transactions").await?;
+    let legs = table_columns(pool, "legs").await?;
+    let shape_ok = transactions.iter().any(|c| c == "category_id")
+        && transactions.iter().any(|c| c == "source")
+        && transactions.iter().any(|c| c == "external_id")
+        && !legs.iter().any(|c| c == "category_id");
+    if shape_ok {
+        Ok(())
+    } else {
+        Err(unsupported_format())
+    }
+}
+
+async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')"))
+        .fetch_all(pool)
+        .await
+}
+
+fn unsupported_format() -> sqlx::Error {
+    sqlx::Error::Protocol(
+        "unsupported database format: this database does not match any supported \
+         schema version; delete the database file and recreate it"
+            .to_string(),
+    )
 }
 
 fn now() -> String {
