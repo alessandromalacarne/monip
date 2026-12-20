@@ -9,7 +9,7 @@
     Account,
     Category,
     NewTransaction,
-    Transaction
+    Transaction,
   } from '../../lib/types';
 
   let transactions = $state<Transaction[]>([]);
@@ -21,12 +21,14 @@
   let editingId = $state<number | null>(null);
   let confirmDeleteId = $state<number | null>(null);
 
-  const editing = $derived(transactions.find((t) => t.id === editingId) ?? null);
+  const editing = $derived(
+    transactions.find((t) => t.id === editingId) ?? null,
+  );
   const accountName = $derived(
-    new Map(accounts.map((account) => [account.id, account.name]))
+    new Map(accounts.map((account) => [account.id, account.name])),
   );
   const categoryName = $derived(
-    new Map(categories.map((category) => [category.id, category.name]))
+    new Map(categories.map((category) => [category.id, category.name])),
   );
 
   async function handleUnauthorized(err: unknown): Promise<boolean> {
@@ -46,11 +48,12 @@
       [transactions, accounts, categories] = await Promise.all([
         api.listTransactions(),
         api.listAccounts(),
-        api.listCategories()
+        api.listCategories(),
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error = err instanceof Error ? err.message : 'Could not load transactions';
+        error =
+          err instanceof Error ? err.message : 'Could not load transactions';
       }
     } finally {
       loading = false;
@@ -66,7 +69,7 @@
     return {
       amount: -from.amount_cents,
       fromName: accountName.get(from.account_id) ?? `#${from.account_id}`,
-      toName: accountName.get(to.account_id) ?? `#${to.account_id}`
+      toName: accountName.get(to.account_id) ?? `#${to.account_id}`,
     };
   }
 
@@ -91,7 +94,8 @@
       await api.deleteTransaction(id);
     } catch (err) {
       if (await handleUnauthorized(err)) return;
-      error = err instanceof Error ? err.message : 'Could not delete transaction';
+      error =
+        err instanceof Error ? err.message : 'Could not delete transaction';
       return;
     }
     confirmDeleteId = null;
@@ -113,8 +117,8 @@
 {:else}
   {#if accounts.length < 2}
     <p class="muted">
-      Add at least two accounts on the <a href="/accounts">Accounts page</a> first, then
-      transfers can be entered here.
+      Add at least two accounts on the <a href="/accounts">Accounts page</a> first,
+      then transfers can be entered here.
     </p>
   {:else if creating || editing}
     {#key editingId ?? 'new'}
@@ -131,7 +135,9 @@
     {/key}
   {:else}
     <p>
-      <button type="button" onclick={() => (creating = true)}>New transfer</button>
+      <button type="button" onclick={() => (creating = true)}>
+        New transfer
+      </button>
     </p>
   {/if}
 
@@ -149,7 +155,8 @@
                 : transaction.description}
             </strong>
             <span class="muted">
-              {transaction.date} · {transaction.description}{transaction.category_id !== null
+              {transaction.date} · {transaction.description}{transaction.category_id !==
+              null
                 ? ` · ${categoryName.get(transaction.category_id) ?? `#${transaction.category_id}`}`
                 : ''}
             </span>
@@ -166,10 +173,16 @@
               Edit
             </button>
             {#if confirmDeleteId === transaction.id}
-              <button type="button" class="danger" onclick={() => remove(transaction.id)}>
+              <button
+                type="button"
+                class="danger"
+                onclick={() => remove(transaction.id)}
+              >
                 Confirm delete
               </button>
-              <button type="button" onclick={() => (confirmDeleteId = null)}>Cancel</button>
+              <button type="button" onclick={() => (confirmDeleteId = null)}>
+                Cancel
+              </button>
             {:else}
               <button
                 type="button"

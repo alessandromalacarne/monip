@@ -20,10 +20,14 @@
   <a class="brand" href="/">Monip</a>
   {#if !isLogin}
     <nav>
-      <a href="/" aria-current={page.url.pathname === '/' ? 'page' : undefined}>Dashboard</a>
+      <a href="/" aria-current={page.url.pathname === '/' ? 'page' : undefined}>
+        Dashboard
+      </a>
       <a
         href="/transactions"
-        aria-current={page.url.pathname === '/transactions' ? 'page' : undefined}
+        aria-current={page.url.pathname === '/transactions'
+          ? 'page'
+          : undefined}
       >
         Transactions
       </a>

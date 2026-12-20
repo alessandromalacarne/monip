@@ -1,27 +1,35 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import OperationScreen from './OperationScreen.svelte';
 import type { Account, Category, NewTransaction } from '../../lib/types';
 
 const accounts: Account[] = [
   { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' }
+  { id: 2, name: 'Padaria', kind: 'external' },
 ];
 
 function setup(
   onSubmit = vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
   categories: Category[] = [],
-  accountsList: Account[] = accounts
+  accountsList: Account[] = accounts,
 ) {
-  render(OperationScreen, { props: { accounts: accountsList, categories, onSubmit } });
+  render(OperationScreen, {
+    props: { accounts: accountsList, categories, onSubmit },
+  });
   return onSubmit;
 }
 
 const threeAccounts: Account[] = [
   { id: 1, name: 'Wallet', kind: 'wallet' },
   { id: 2, name: 'Padaria', kind: 'external' },
-  { id: 3, name: 'Bank', kind: 'external' }
+  { id: 3, name: 'Bank', kind: 'external' },
 ];
 
 async function typeSearch(text: string) {
@@ -32,7 +40,7 @@ async function typeSearch(text: string) {
 
 async function toDetails(
   onSubmit = vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
-  categories: Category[] = []
+  categories: Category[] = [],
 ) {
   setup(onSubmit, categories);
   await typeAmount('1250');
@@ -60,22 +68,28 @@ afterEach(() => cleanup());
 describe('OperationScreen', () => {
   it('shows the amount as a full-screen entry field starting at 0,00', () => {
     setup();
-    const input = screen.getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
     expect(input.value).toBe('0,00');
-    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
-      true
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
   });
 
   it('builds cents from the typed digits and enables Continue', async () => {
     setup();
     await typeAmount('1250');
 
-    const input = screen.getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
     expect(input.value).toBe('12,50');
-    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
-      false
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
 
     await press('Clear');
     expect(input.value).toBe('0,00');
@@ -85,7 +99,9 @@ describe('OperationScreen', () => {
     setup();
     for (const key of ['1', '2', '5', '0']) await pressKey(key);
 
-    const input = screen.getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
     expect(input.value).toBe('12,50');
 
     await pressKey('Backspace');
@@ -113,7 +129,7 @@ describe('OperationScreen', () => {
     const payload = onSubmit.mock.calls[0]![0];
     expect(payload.legs).toEqual([
       { account_id: 1, amount_cents: -1250 },
-      { account_id: 2, amount_cents: 1250 }
+      { account_id: 2, amount_cents: 1250 },
     ]);
     // Blank description defaults to the destination account name.
     expect(payload.description).toBe('Padaria');
@@ -147,7 +163,7 @@ describe('OperationScreen', () => {
 
     expect(onSubmit.mock.calls[0]![0].legs).toEqual([
       { account_id: 1, amount_cents: -500 },
-      { account_id: 2, amount_cents: 500 }
+      { account_id: 2, amount_cents: 500 },
     ]);
   });
 
@@ -155,7 +171,7 @@ describe('OperationScreen', () => {
     setup(
       vi.fn(async (_tx: NewTransaction) => {
         throw new Error('server exploded');
-      })
+      }),
     );
     await typeAmount('100');
     await press('Continue');
@@ -164,7 +180,9 @@ describe('OperationScreen', () => {
     await press('Confirm operation');
 
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('server exploded');
+      expect(screen.getByRole('alert').textContent).toContain(
+        'server exploded',
+      );
     });
     expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
   });
@@ -236,7 +254,9 @@ describe('OperationScreen', () => {
 
     await pressKey('Escape');
     expect(screen.getByRole('heading', { name: 'Amount' })).toBeTruthy();
-    const input = screen.getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
     expect(input.value).toBe('12,50'); // amount kept while walking back
 
     await pressKey('Escape');
@@ -259,13 +279,16 @@ describe('OperationScreen', () => {
   });
 
   it('submits a custom description, date and category', async () => {
-    const onSubmit = await toDetails(vi.fn(async (_tx: NewTransaction): Promise<boolean> => true), [
-      { id: 7, name: 'Food' }
-    ]);
+    const onSubmit = await toDetails(
+      vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
+      [{ id: 7, name: 'Food' }],
+    );
     await fireEvent.input(screen.getByPlaceholderText(/Padaria/), {
-      target: { value: '  Lunch  ' }
+      target: { value: '  Lunch  ' },
     });
-    await fireEvent.input(screen.getByLabelText(/Date/), { target: { value: '2026-01-15' } });
+    await fireEvent.input(screen.getByLabelText(/Date/), {
+      target: { value: '2026-01-15' },
+    });
 
     const category = screen.getByRole('combobox') as HTMLSelectElement;
     // happy-dom's :checked does not match a selected <option>, and Svelte's
@@ -290,7 +313,9 @@ describe('OperationScreen', () => {
   it('does not advance to Approved when the save reports it did not save (handled 401)', async () => {
     // A save that handles a 401 itself (clear token, redirect to login)
     // resolves without saving; confirm must not treat that as success.
-    const onSubmit = await toDetails(vi.fn(async (_tx: NewTransaction) => false));
+    const onSubmit = await toDetails(
+      vi.fn(async (_tx: NewTransaction) => false),
+    );
     await press('Confirm operation');
     expect(onSubmit).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
@@ -305,11 +330,13 @@ describe('OperationScreen', () => {
         attempts += 1;
         if (attempts === 1) throw new Error('server exploded');
         return true;
-      })
+      }),
     );
     await press('Confirm operation');
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('server exploded');
+      expect(screen.getByRole('alert').textContent).toContain(
+        'server exploded',
+      );
     });
     expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
 
@@ -324,21 +351,29 @@ describe('OperationScreen', () => {
   it('ignores a typed amount above the maximum but accepts the maximum itself', async () => {
     setup();
     await typeAmount('999999999999'); // 12 digits, above MAX_DIGIT_ENTRY_CENTS
-    const input = screen.getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
     expect(input.value).toBe('0,00');
-    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
-      true
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
 
     await typeAmount('99999999999'); // exactly R$ 999.999.999,99 in cents
     expect(input.value).toBe('999.999.999,99');
-    expect((screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement).disabled).toBe(
-      false
-    );
+    expect(
+      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
   });
 
   it('filters From accounts by a case-insensitive name search (#14)', async () => {
-    setup(vi.fn(async (_tx: NewTransaction): Promise<boolean> => true), [], threeAccounts);
+    setup(
+      vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
+      [],
+      threeAccounts,
+    );
     await typeAmount('100');
     await press('Continue');
 
@@ -373,7 +408,7 @@ describe('OperationScreen', () => {
     await press('Confirm operation');
     expect(onSubmit.mock.calls[0]![0].legs).toEqual([
       { account_id: 1, amount_cents: -1250 },
-      { account_id: 2, amount_cents: 1250 }
+      { account_id: 2, amount_cents: 1250 },
     ]);
   });
 
@@ -398,12 +433,18 @@ describe('OperationScreen', () => {
     const search = await typeSearch('wal');
     await fireEvent.keyDown(search, { key: 'Escape' });
     expect(screen.getByRole('heading', { name: 'Amount' })).toBeTruthy();
-    const input = screen.getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
     expect(input.value).toBe('5,00');
   });
 
   it('clears the account search when moving between steps (#14)', async () => {
-    setup(vi.fn(async (_tx: NewTransaction): Promise<boolean> => true), [], threeAccounts);
+    setup(
+      vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
+      [],
+      threeAccounts,
+    );
     await typeAmount('100');
     await press('Continue');
 
@@ -431,7 +472,9 @@ describe('OperationScreen', () => {
 
     await press('New operation');
     expect(screen.getByRole('heading', { name: 'Amount' })).toBeTruthy();
-    const input = screen.getByRole('textbox', { name: 'Amount' }) as HTMLInputElement;
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
     expect(input.value).toBe('0,00');
   });
 });

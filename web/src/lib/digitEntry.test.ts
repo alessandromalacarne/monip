@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { appendDigit, backspaceDigit, MAX_DIGIT_ENTRY_CENTS } from './digitEntry';
+import {
+  appendDigit,
+  backspaceDigit,
+  MAX_DIGIT_ENTRY_CENTS,
+} from './digitEntry';
 
 describe('appendDigit', () => {
   it('shifts typed digits into cents (1250 -> R$ 12,50)', () => {

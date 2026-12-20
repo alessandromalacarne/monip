@@ -6,7 +6,7 @@ import type {
   CategoryPayload,
   Dashboard,
   NewTransaction,
-  Transaction
+  Transaction,
 } from './types';
 
 export class ApiError extends Error {
@@ -54,13 +54,13 @@ export const api = {
   createAccount(payload: AccountPayload): Promise<Account> {
     return request<Account>('/api/accounts', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
   },
   updateAccount(id: number, payload: AccountPayload): Promise<Account> {
     return request<Account>(`/api/accounts/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
   },
   deleteAccount(id: number): Promise<void> {
@@ -72,13 +72,13 @@ export const api = {
   createCategory(payload: CategoryPayload): Promise<Category> {
     return request<Category>('/api/categories', {
       method: 'POST',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
   },
   updateCategory(id: number, payload: CategoryPayload): Promise<Category> {
     return request<Category>(`/api/categories/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(payload)
+      body: JSON.stringify(payload),
     });
   },
   deleteCategory(id: number): Promise<void> {
@@ -90,13 +90,16 @@ export const api = {
   createTransaction(transaction: NewTransaction): Promise<Transaction> {
     return request<Transaction>('/api/transactions', {
       method: 'POST',
-      body: JSON.stringify(transaction)
+      body: JSON.stringify(transaction),
     });
   },
-  updateTransaction(id: number, transaction: NewTransaction): Promise<Transaction> {
+  updateTransaction(
+    id: number,
+    transaction: NewTransaction,
+  ): Promise<Transaction> {
     return request<Transaction>(`/api/transactions/${id}`, {
       method: 'PUT',
-      body: JSON.stringify(transaction)
+      body: JSON.stringify(transaction),
     });
   },
   deleteTransaction(id: number): Promise<void> {
@@ -108,5 +111,5 @@ export const api = {
     if (to) params.set('to', to);
     const query = params.toString();
     return request<Dashboard>(`/api/dashboard${query ? `?${query}` : ''}`);
-  }
+  },
 };

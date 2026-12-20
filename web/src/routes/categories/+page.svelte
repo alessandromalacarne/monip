@@ -31,7 +31,8 @@
       categories = await api.listCategories();
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error = err instanceof Error ? err.message : 'Could not load categories';
+        error =
+          err instanceof Error ? err.message : 'Could not load categories';
       }
     } finally {
       loading = false;
@@ -67,7 +68,8 @@
     } catch (err) {
       submitting = false;
       if (!(await handleUnauthorized(err))) {
-        actionError = err instanceof Error ? err.message : 'Could not save category';
+        actionError =
+          err instanceof Error ? err.message : 'Could not save category';
       }
       return;
     }
@@ -83,7 +85,8 @@
     } catch (err) {
       confirmDeleteId = null;
       if (!(await handleUnauthorized(err))) {
-        actionError = err instanceof Error ? err.message : 'Could not delete category';
+        actionError =
+          err instanceof Error ? err.message : 'Could not delete category';
       }
       return;
     }
@@ -114,7 +117,9 @@
       {editingId !== null ? 'Save category' : 'Add category'}
     </button>
     {#if editingId !== null}
-      <button type="button" onclick={resetForm} disabled={submitting}>Cancel</button>
+      <button type="button" onclick={resetForm} disabled={submitting}>
+        Cancel
+      </button>
     {/if}
   </form>
 
@@ -136,7 +141,9 @@
           <tr>
             <td>{category.name}</td>
             <td>
-              <button type="button" onclick={() => startEdit(category)}>Edit</button>
+              <button type="button" onclick={() => startEdit(category)}>
+                Edit
+              </button>
               {#if confirmDeleteId === category.id}
                 <button
                   type="button"
@@ -145,9 +152,14 @@
                 >
                   Confirm delete
                 </button>
-                <button type="button" onclick={() => (confirmDeleteId = null)}>Cancel</button>
+                <button type="button" onclick={() => (confirmDeleteId = null)}>
+                  Cancel
+                </button>
               {:else}
-                <button type="button" onclick={() => (confirmDeleteId = category.id)}>
+                <button
+                  type="button"
+                  onclick={() => (confirmDeleteId = category.id)}
+                >
                   Delete
                 </button>
               {/if}

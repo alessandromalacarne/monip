@@ -6,7 +6,7 @@ import type { Account, NewTransaction } from '../../lib/types';
 
 const accounts: Account[] = [
   { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' }
+  { id: 2, name: 'Padaria', kind: 'external' },
 ];
 
 afterEach(() => cleanup());
@@ -20,8 +20,8 @@ describe('TransferForm', () => {
         categories: [],
         initial: null,
         onSubmit,
-        onCancel: vi.fn()
-      }
+        onCancel: vi.fn(),
+      },
     });
 
     const amount = screen.getByPlaceholderText('0,00');
@@ -35,7 +35,7 @@ describe('TransferForm', () => {
     const payload = onSubmit.mock.calls[0]![0];
     expect(payload.legs).toEqual([
       { account_id: 1, amount_cents: -1250 },
-      { account_id: 2, amount_cents: 1250 }
+      { account_id: 2, amount_cents: 1250 },
     ]);
     expect(payload.category_id).toBeNull();
     // Blank description defaults to the destination account name.
@@ -50,8 +50,8 @@ describe('TransferForm', () => {
         categories: [],
         initial: null,
         onSubmit: vi.fn(async (_tx: NewTransaction) => {}),
-        onCancel: vi.fn()
-      }
+        onCancel: vi.fn(),
+      },
     });
 
     const submit = screen.getByRole('button', { name: 'Add transfer' });
