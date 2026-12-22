@@ -34,6 +34,12 @@
         Operation
       </a>
       <a
+        href="/pluggy"
+        aria-current={page.url.pathname === '/pluggy' ? 'page' : undefined}
+      >
+        Pluggy
+      </a>
+      <a
         href="/accounts"
         aria-current={page.url.pathname === '/accounts' ? 'page' : undefined}
       >
