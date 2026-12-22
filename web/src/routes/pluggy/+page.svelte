@@ -8,13 +8,24 @@
     loadPluggyCredentials,
     savePluggyCredentials,
   } from '../../lib/pluggy-credentials';
+  import { formatCents } from '../../lib/money';
   import type {
     Account,
     PluggyAccount,
     PluggyCredentials,
+    SkippedReason,
     SyncPayload,
     SyncReport,
   } from '../../lib/types';
+
+  const skippedReasonLabels: Record<SkippedReason, string> = {
+    pending: 'Pending',
+    unknown_status: 'Unknown status',
+    unsupported_amount: 'Unsupported amount',
+    invalid_date: 'Invalid date',
+    no_counterparty: 'No counterparty',
+    name_collision: 'Name collision',
+  };
 
   let accounts = $state<Account[]>([]);
   let pluggyAccounts = $state<PluggyAccount[]>([]);
@@ -312,6 +323,35 @@
           </li>
         {/each}
       </ul>
+    {/if}
+    {#if report.skipped.length > 0}
+      <h3>Skipped transactions</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Description</th>
+            <th>Counterparty</th>
+            <th>Amount</th>
+            <th>Reason</th>
+          </tr>
+        </thead>
+        <tbody>
+          {#each report.skipped as entry (entry.pluggy_id)}
+            <tr>
+              <td>{entry.date.slice(0, 10)}</td>
+              <td>{entry.description}</td>
+              <td>{entry.counterparty ?? '—'}</td>
+              <td>
+                {entry.amount_cents === null
+                  ? '—'
+                  : formatCents(entry.amount_cents)}
+              </td>
+              <td>{skippedReasonLabels[entry.reason]}</td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
     {/if}
   {/if}
 {/if}

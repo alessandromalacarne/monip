@@ -78,6 +78,7 @@ const emptyReport = {
   skipped_unsupported: 0,
   skipped_name_collision: 0,
   name_collisions: [],
+  skipped: [],
 };
 
 // happy-dom's :checked does not match a selected <option>, and Svelte's
@@ -135,7 +136,32 @@ describe('pluggy +page sync report', () => {
       created: 2,
       duplicates: 1,
       skipped_pending: 1,
+      skipped_no_counterparty: 1,
       name_collisions: [{ name: 'Loja do Ze', account_id: 1, kind: 'wallet' }],
+      skipped: [
+        {
+          pluggy_id: 'tx-pending',
+          provider_id: 'prov-pending',
+          date: '2026-01-10T15:00:00.000Z',
+          description: 'Scheduled payment',
+          amount_cents: -1000,
+          currency_code: 'BRL',
+          status: 'PENDING',
+          reason: 'pending',
+          counterparty: 'Landlord',
+        },
+        {
+          pluggy_id: 'tx-4',
+          provider_id: 'prov-4',
+          date: '2026-01-10T15:00:00.000Z',
+          description: 'Sem contraparte',
+          amount_cents: -500,
+          currency_code: 'BRL',
+          status: 'POSTED',
+          reason: 'no_counterparty',
+          counterparty: null,
+        },
+      ],
     });
     await fireEvent.click(submit);
 
@@ -163,6 +189,16 @@ describe('pluggy +page sync report', () => {
       screen.getByText('Skipped (pending)').nextElementSibling?.textContent,
     ).toContain('1');
     expect(screen.getByText(/Loja do Ze/)).toBeTruthy();
+
+    // Skipped transactions are listed individually, with their reason.
+    expect(
+      await screen.findByRole('heading', { name: 'Skipped transactions' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Scheduled payment')).toBeTruthy();
+    expect(screen.getByText('Landlord')).toBeTruthy();
+    expect(screen.getByText('Pending')).toBeTruthy();
+    expect(screen.getByText('Sem contraparte')).toBeTruthy();
+    expect(screen.getByText('No counterparty')).toBeTruthy();
   });
 });
 
