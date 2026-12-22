@@ -12,10 +12,16 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
         with:
-          # This repo uses sha256 object format: checkout's default PR fetch
-          # (+<merge-sha>:refs/remotes/pull/N/merge) fails there with
-          # "couldn't find remote ref". Fetch the head branch by ref instead.
           ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Set up Rust
@@ -61,10 +67,16 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
         with:
-          # This repo uses sha256 object format: checkout's default PR fetch
-          # (+<merge-sha>:refs/remotes/pull/N/merge) fails there with
-          # "couldn't find remote ref". Fetch the head branch by ref instead.
           ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Set up Node
@@ -84,10 +96,16 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
         with:
-          # This repo uses sha256 object format: checkout's default PR fetch
-          # (+<merge-sha>:refs/remotes/pull/N/merge) fails there with
-          # "couldn't find remote ref". Fetch the head branch by ref instead.
           ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Set up Rust
@@ -138,10 +156,16 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
         with:
-          # This repo uses sha256 object format: checkout's default PR fetch
-          # (+<merge-sha>:refs/remotes/pull/N/merge) fails there with
-          # "couldn't find remote ref". Fetch the head branch by ref instead.
           ref: ${{ github.head_ref || github.ref_name }}
 
       - name: Set up Node
