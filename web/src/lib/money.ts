@@ -18,6 +18,54 @@ export function centsToDecimalInput(cents: number): string {
   return decimalFormatter.format(cents / 100);
 }
 
+const GROUPED_INTEGER = /^\d{1,3}(\.\d{3})+$/;
+const DIGITS = /^\d+$/;
+const FRACTION = /^\d{1,2}$/;
+
+type AmountDigits = { intDigits: string; fracDigits: string };
+
+function stripSign(rest: string): { sign: number; digits: string } {
+  if (rest.startsWith('-')) return { sign: -1, digits: rest.slice(1) };
+  if (rest.startsWith('+')) return { sign: 1, digits: rest.slice(1) };
+  return { sign: 1, digits: rest };
+}
+
+/** Integer part as plain digits, allowing pt-BR thousands grouping ("1.234" -> "1234"). */
+function integerDigits(intPart: string): string | null {
+  if (!intPart.includes('.')) {
+    return DIGITS.test(intPart) ? intPart : null;
+  }
+  return GROUPED_INTEGER.test(intPart) ? intPart.replace(/\./g, '') : null;
+}
+
+function parseCommaForm(rest: string): AmountDigits | null {
+  const parts = rest.split(',');
+  if (parts.length !== 2) return null;
+  const [intPart, fracPart] = parts;
+  if (!FRACTION.test(fracPart)) return null;
+  const intDigits = integerDigits(intPart);
+  return intDigits === null
+    ? null
+    : { intDigits, fracDigits: fracPart.padEnd(2, '0') };
+}
+
+function parseDotForm(rest: string): AmountDigits | null {
+  if (GROUPED_INTEGER.test(rest)) {
+    return { intDigits: rest.replace(/\./g, ''), fracDigits: '00' };
+  }
+  const parts = rest.split('.');
+  if (parts.length !== 2) return null;
+  const [intPart, fracPart] = parts;
+  if (!DIGITS.test(intPart) || !FRACTION.test(fracPart)) return null;
+  return { intDigits: intPart, fracDigits: fracPart.padEnd(2, '0') };
+}
+
+function parseUnsigned(rest: string): AmountDigits | null {
+  if (rest.includes(',')) return parseCommaForm(rest);
+  if (rest.includes('.')) return parseDotForm(rest);
+  return DIGITS.test(rest) ? { intDigits: rest, fracDigits: '00' } : null;
+}
+
 /**
  * Parse a user-typed amount into integer cents, or null when invalid.
  * Accepts pt-BR ("1.234,56", "12,5") and plain ("12.50", "12") input,
@@ -25,55 +73,17 @@ export function centsToDecimalInput(cents: number): string {
  * rejected rather than rounded, so cents stay exact.
  */
 export function parseToCents(value: string): number | null {
-  let rest = value.trim().replace(/\u00A0/g, '');
-  let sign = 1;
-  if (rest.startsWith('-')) {
-    sign = -1;
-    rest = rest.slice(1);
-  } else if (rest.startsWith('+')) {
-    rest = rest.slice(1);
-  }
+  const rest = value.trim().replace(/\u00A0/g, '');
   if (!rest) {
     return null;
   }
-
-  let intDigits = '';
-  let fracDigits = '00';
-
-  if (rest.includes(',')) {
-    const parts = rest.split(',');
-    if (parts.length !== 2) return null;
-    const [intPart, fracPart] = parts;
-    if (!/^\d{1,2}$/.test(fracPart)) return null;
-    if (intPart.includes('.')) {
-      if (!/^\d{1,3}(\.\d{3})+$/.test(intPart)) return null;
-      intDigits = intPart.replace(/\./g, '');
-    } else {
-      if (!/^\d+$/.test(intPart)) return null;
-      intDigits = intPart;
-    }
-    fracDigits = fracPart.padEnd(2, '0');
-  } else if (rest.includes('.')) {
-    if (/^\d{1,3}(\.\d{3})+$/.test(rest)) {
-      intDigits = rest.replace(/\./g, '');
-    } else {
-      const parts = rest.split('.');
-      if (
-        parts.length !== 2 ||
-        !/^\d+$/.test(parts[0]) ||
-        !/^\d{1,2}$/.test(parts[1])
-      ) {
-        return null;
-      }
-      intDigits = parts[0];
-      fracDigits = parts[1].padEnd(2, '0');
-    }
-  } else {
-    if (!/^\d+$/.test(rest)) return null;
-    intDigits = rest;
+  const { sign, digits } = stripSign(rest);
+  const parsed = digits ? parseUnsigned(digits) : null;
+  if (parsed === null) {
+    return null;
   }
-
-  const cents = sign * (Number(intDigits) * 100 + Number(fracDigits));
+  const cents =
+    sign * (Number(parsed.intDigits) * 100 + Number(parsed.fracDigits));
   if (!Number.isSafeInteger(cents)) {
     return null;
   }
