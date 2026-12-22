@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum PluggyError {
     #[error("pluggy upstream error: {0}")]
     Upstream(String),
+    #[error("pluggy rejected the credentials")]
+    CredentialsRejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

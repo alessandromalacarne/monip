@@ -36,6 +36,7 @@ pub struct FakePluggy {
     pub accounts: Vec<PluggyAccount>,
     pub transactions: Vec<PluggyTransaction>,
     pub accounts_error: bool,
+    pub credentials_rejected: bool,
     pub transactions_error: bool,
     pub seen_windows: Arc<Mutex<Vec<(String, String, String)>>>,
 }
@@ -46,6 +47,9 @@ impl PluggyApi for FakePluggy {
         &self,
         _credentials: &PluggyCredentials,
     ) -> Result<Vec<PluggyAccount>, PluggyError> {
+        if self.credentials_rejected {
+            return Err(PluggyError::CredentialsRejected);
+        }
         if self.accounts_error {
             return Err(PluggyError::Upstream(
                 "GET /accounts failed with status 500 (boom)".to_string(),

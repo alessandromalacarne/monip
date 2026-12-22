@@ -31,7 +31,11 @@ pub enum SyncError {
 
 impl From<PluggyError> for SyncError {
     fn from(value: PluggyError) -> Self {
-        Self::Upstream(value.to_string())
+        match &value {
+            // The caller's own credentials were rejected: their fix, not a 500.
+            PluggyError::CredentialsRejected => Self::Invalid(value.to_string()),
+            PluggyError::Upstream(_) => Self::Upstream(value.to_string()),
+        }
     }
 }
 
