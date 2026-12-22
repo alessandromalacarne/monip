@@ -656,4 +656,172 @@ mod tests {
             .expect("query values must be encoded, not interpolated");
         assert!(txs.is_empty());
     }
+
+    struct PagedState {
+        account_calls: AtomicUsize,
+    }
+
+    async fn auth_paged(
+        _state: State<Arc<PagedState>>,
+        Json(body): Json<serde_json::Value>,
+    ) -> Json<serde_json::Value> {
+        assert_eq!(body["clientId"], "cid");
+        assert_eq!(body["clientSecret"], "s3cr3t");
+        Json(serde_json::json!({ "apiKey": "test-api-key" }))
+    }
+
+    fn account_json(id: &str) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "type": "BANK",
+            "subtype": "CHECKING_ACCOUNT",
+            "name": format!("Conta {id}"),
+            "currencyCode": "BRL"
+        })
+    }
+
+    fn require_paged(
+        headers: &HeaderMap,
+        query: &HashMap<String, String>,
+    ) {
+        require_key(headers);
+        assert_eq!(query["itemId"], "item-1");
+        assert_eq!(query["pageSize"], "500");
+    }
+
+    async fn accounts_paged(
+        headers: HeaderMap,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        require_paged(&headers, &query);
+        let (id, page) = match query["page"].as_str() {
+            "1" => ("acc-1", 1),
+            "2" => ("acc-2", 2),
+            "3" => ("acc-3", 3),
+            other => panic!("unexpected page {other}"),
+        };
+        Json(serde_json::json!({
+            "page": page,
+            "total": 3,
+            "totalPages": 3,
+            "results": [account_json(id)]
+        }))
+    }
+
+    async fn accounts_empty_midpage(
+        headers: HeaderMap,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        require_paged(&headers, &query);
+        match query["page"].as_str() {
+            "1" => Json(serde_json::json!({
+                "page": 1, "total": 3, "totalPages": 3,
+                "results": [account_json("acc-1")]
+            })),
+            "2" => Json(serde_json::json!({
+                "page": 2, "total": 3, "totalPages": 3, "results": []
+            })),
+            other => panic!("unexpected page {other}"),
+        }
+    }
+
+    async fn accounts_never_ending(
+        State(state): State<Arc<PagedState>>,
+        headers: HeaderMap,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        require_paged(&headers, &query);
+        state.account_calls.fetch_add(1, Ordering::SeqCst);
+        Json(serde_json::json!({
+            "page": 1, "total": 1000, "totalPages": 1000,
+            "results": [account_json("acc-1")]
+        }))
+    }
+
+    #[tokio::test]
+    async fn accounts_paginates_until_last_page() {
+        let state = Arc::new(PagedState {
+            account_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth_paged))
+            .route("/accounts", get(accounts_paged))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let accounts = client.accounts("item-1").await.unwrap();
+        let ids: Vec<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["acc-1", "acc-2", "acc-3"]);
+    }
+
+    #[tokio::test]
+    async fn accounts_stops_on_empty_page() {
+        let state = Arc::new(PagedState {
+            account_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth_paged))
+            .route("/accounts", get(accounts_empty_midpage))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let accounts = client.accounts("item-1").await.unwrap();
+        assert_eq!(accounts.len(), 1);
+        assert_eq!(accounts[0].id, "acc-1");
+    }
+
+    #[tokio::test]
+    async fn accounts_pagination_limit_errors() {
+        let state = Arc::new(PagedState {
+            account_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth_paged))
+            .route("/accounts", get(accounts_never_ending))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let err = client
+            .accounts("item-1")
+            .await
+            .expect_err("never-ending pagination must hit the safety limit");
+        assert!(
+            err.to_string().contains("pagination exceeded safety limit"),
+            "{err}"
+        );
+        assert_eq!(state.account_calls.load(Ordering::SeqCst), 100);
+    }
 }
