@@ -813,3 +813,30 @@ async fn sync_skips_and_reports_counterparty_name_collisions() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(txs.unwrap().as_array().unwrap().len(), 1);
 }
+
+#[tokio::test]
+async fn sync_rejects_unknown_payload_fields() {
+    let api = Api::new(Some(fake_pluggy())).await;
+    let wallet_id = api.wallet().await;
+
+    let (status, _) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/sync",
+            Some(json!({
+                "wallet_account_id": wallet_id,
+                "pluggy_account_id": MP_ACCOUNT,
+                "date_from": "2026-01-01",
+                "date_to": "2026-01-31",
+                "dateFrom": "2026-01-01",
+                "dry_run": true
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Rejected before the handler ran: nothing was imported.
+    let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(txs.unwrap().as_array().unwrap().len(), 0);
+}

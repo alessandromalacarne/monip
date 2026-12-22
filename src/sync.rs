@@ -253,6 +253,7 @@ pub fn router(sync: Option<Arc<PluggySync>>) -> Router {
 }
 
 #[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SyncPayload {
     wallet_account_id: i64,
     pluggy_account_id: String,
