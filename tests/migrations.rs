@@ -64,10 +64,13 @@ async fn pool_for(path: &std::path::Path) -> SqlitePool {
 }
 
 async fn columns(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let rows = sqlx::query(&format!("SELECT name FROM pragma_table_info('{table}')"))
-        .fetch_all(pool)
-        .await
-        .expect("pragma_table_info");
+    // `table` is a literal at every call site below; AssertSqlSafe marks it.
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT name FROM pragma_table_info('{table}')"
+    )))
+    .fetch_all(pool)
+    .await
+    .expect("pragma_table_info");
     rows.iter()
         .map(|row| row.try_get::<String, _>("name").expect("name column"))
         .collect()

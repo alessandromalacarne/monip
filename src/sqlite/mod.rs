@@ -70,9 +70,13 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 }
 
 async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, sqlx::Error> {
-    sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')"))
-        .fetch_all(pool)
-        .await
+    // `table` is an internal literal ("transactions"/"legs") from the two
+    // callers below, never user input; AssertSqlSafe marks that audit point.
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT name FROM pragma_table_info('{table}')"
+    )))
+    .fetch_all(pool)
+    .await
 }
 
 fn unsupported_format() -> sqlx::Error {
