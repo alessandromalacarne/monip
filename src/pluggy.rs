@@ -255,7 +255,7 @@ impl PluggyApi for HttpPluggyClient {
 #[cfg(test)]
 mod tests {
     use axum::extract::{Query, State};
-    use axum::http::HeaderMap;
+    use axum::http::{HeaderMap, StatusCode};
     use axum::routing::{get, post};
     use axum::{Json, Router};
     use std::collections::HashMap;
@@ -393,5 +393,50 @@ mod tests {
         );
         // One /auth call served both requests (2h key cached with margin).
         assert_eq!(state.auth_calls.load(Ordering::SeqCst), 1);
+    }
+
+    async fn transactions_error(
+        headers: HeaderMap,
+    ) -> (StatusCode, Json<serde_json::Value>) {
+        require_key(&headers);
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({
+                "codeDescription": "connector unavailable",
+                "detail": "do-not-leak"
+            })),
+        )
+    }
+
+    #[tokio::test]
+    async fn client_surfaces_status_and_code_description_without_body() {
+        let state = Arc::new(MockState {
+            auth_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth))
+            .route("/v2/transactions", get(transactions_error))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let err = client
+            .transactions("acc-1", "2026-01-01", "2026-01-31")
+            .await
+            .expect_err("500 from Pluggy must surface as an error");
+        let message = err.to_string();
+        assert!(message.contains("500"), "{message}");
+        assert!(message.contains("connector unavailable"), "{message}");
+        assert!(!message.contains("do-not-leak"), "{message}");
     }
 }
