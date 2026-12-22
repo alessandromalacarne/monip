@@ -41,14 +41,20 @@ jobs:
           python3 - <<'PY'
           import re, subprocess, sys
 
+          # --color never, plus ANSI-stripping below: the runner sets
+          # CARGO_TERM_COLOR=always, which puts escape codes between
+          # "Severity:" and the score and would hide it from the regex.
           run = subprocess.run(
-              ["cargo", "audit"], capture_output=True, text=True
+              ["cargo", "audit", "--color", "never"],
+              capture_output=True, text=True,
           )
-          print(run.stdout)
+          ansi = re.compile(r"\x1b\[[0-9;]*m")
+          stdout = ansi.sub("", run.stdout)
+          print(stdout)
           print(run.stderr, file=sys.stderr)
           scores = [
               float(score)
-              for score in re.findall(r"Severity:\s+(\d+\.\d+)", run.stdout)
+              for score in re.findall(r"Severity:\s+(\d+\.\d+)", stdout)
           ]
           high = [score for score in scores if score >= 7.0]
           if high:
@@ -116,10 +122,12 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      - name: Install cargo-llvm-cov
+      # cargo-llvm-cov backs coverage; tokei + rust-code-analysis are what
+      # mido's size/analysis gates measure with (exit 127 INCOMPLETE without).
+      - name: Install cargo-llvm-cov, tokei and rust-code-analysis
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-llvm-cov
+          tool: cargo-llvm-cov, tokei, rust-code-analysis
 
       - name: Install mido
         env:
