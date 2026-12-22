@@ -13,7 +13,7 @@ use monip::pluggy::{
 };
 use monip::sqlite::SqliteStore;
 use monip::sync::PluggySync;
-use monip::transaction::TransactionStore;
+use monip::transaction::{NewLeg, NewTransaction, TransactionStore};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 
@@ -620,4 +620,68 @@ async fn pluggy_upstream_errors_return_500_without_leaking_details() {
     let api = Api::new(Some(fake)).await;
     let (status, _) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn concurrent_imports_of_same_external_id_count_duplicates_not_errors() {
+    // A file database (pool of 5) so the racing transactions really overlap;
+    // an in-memory database serializes on its single connection.
+    let path =
+        std::env::temp_dir().join(format!("monip-pluggy-race-test-{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let url = format!("sqlite://{}", path.display());
+    let store = Arc::new(
+        SqliteStore::connect(&url)
+            .await
+            .expect("connect file db"),
+    );
+    let wallet = store
+        .create_account("Mercado Pago", monip::account::AccountKind::Wallet)
+        .await
+        .expect("wallet");
+    let external = store
+        .create_account("Padaria", monip::account::AccountKind::External)
+        .await
+        .expect("external");
+
+    let new_tx = NewTransaction {
+        date: "2026-01-10".to_string(),
+        description: "Concurrent import".to_string(),
+        category_id: None,
+        legs: vec![
+            NewLeg {
+                account_id: wallet.id,
+                amount_cents: -2590,
+            },
+            NewLeg {
+                account_id: external.id,
+                amount_cents: 2590,
+            },
+        ],
+    };
+
+    let mut handles = Vec::new();
+    for _ in 0..16 {
+        let store = store.clone();
+        let new_tx = new_tx.clone();
+        handles.push(tokio::spawn(async move {
+            store
+                .create_imported_transaction("pluggy", "prov-race", new_tx)
+                .await
+        }));
+    }
+    let mut created = 0;
+    let mut duplicates = 0;
+    for handle in handles {
+        let result = handle.await.expect("task panicked");
+        let result = result.expect("concurrent duplicate must not error");
+        if result.is_some() {
+            created += 1;
+        } else {
+            duplicates += 1;
+        }
+    }
+    assert_eq!(created, 1);
+    assert_eq!(duplicates, 15);
+    let _ = std::fs::remove_file(&path);
 }
