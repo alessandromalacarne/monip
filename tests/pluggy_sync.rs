@@ -478,9 +478,27 @@ async fn sync_counts_unsupported_transactions() {
     // Malformed Pluggy date.
     let mut bad_date = tx("tx-baddate", Some("prov-baddate"), -10.0, "Bad date", receiver());
     bad_date.date = "not-a-date".to_string();
+    // Missing transaction currency: must not be assumed BRL.
+    let mut no_currency = tx("tx-nocurr", Some("prov-nocurr"), 10.0, "No currency", payer());
+    no_currency.currency_code = None;
+    // Missing status: not the same thing as pending.
+    let mut no_status = tx("tx-nostatus", Some("prov-nostatus"), -10.0, "No status", receiver());
+    no_status.status = None;
+    // Unknown status.
+    let mut unknown_status =
+        tx("tx-unknown", Some("prov-unknown"), -10.0, "Unknown status", receiver());
+    unknown_status.status = Some("SCHEDULED".to_string());
 
     let mut fake = fake_pluggy();
-    fake.transactions = vec![zero, fractional, non_brl, bad_date];
+    fake.transactions = vec![
+        zero,
+        fractional,
+        non_brl,
+        bad_date,
+        no_currency,
+        no_status,
+        unknown_status,
+    ];
     let api = Api::new(Some(fake)).await;
     let wallet_id = api.wallet().await;
 
@@ -491,7 +509,7 @@ async fn sync_counts_unsupported_transactions() {
     assert_eq!(body["duplicates"], 0);
     assert_eq!(body["skipped_pending"], 0);
     assert_eq!(body["skipped_no_counterparty"], 0);
-    assert_eq!(body["skipped_unsupported"], 4);
+    assert_eq!(body["skipped_unsupported"], 7);
 
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -531,6 +549,23 @@ async fn sync_rejects_non_brl_pluggy_account() {
     let wallet_id = api.wallet().await;
 
     let (status, _) = api.sync(wallet_id, "usd-account-1").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn sync_rejects_pluggy_account_without_currency() {
+    let mut fake = fake_pluggy();
+    fake.accounts.push(PluggyAccount {
+        id: "no-currency-account-1".to_string(),
+        account_type: "BANK".to_string(),
+        subtype: Some("CHECKING_ACCOUNT".to_string()),
+        name: "Sem Moeda".to_string(),
+        currency_code: None,
+    });
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+
+    let (status, _) = api.sync(wallet_id, "no-currency-account-1").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
