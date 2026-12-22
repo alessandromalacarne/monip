@@ -1,0 +1,192 @@
+use std::str::FromStr;
+
+use chrono::Utc;
+use sqlx::SqlitePool;
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+
+use crate::error::StoreError;
+
+mod accounts;
+mod categories;
+mod transactions;
+
+pub struct SqliteStore {
+    pool: SqlitePool,
+}
+
+impl SqliteStore {
+    pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
+        let options = SqliteConnectOptions::from_str(url)?
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let max_connections = if url.contains(":memory:") { 1 } else { 5 };
+        let pool = SqlitePoolOptions::new()
+            .max_connections(max_connections)
+            .connect_with(options)
+            .await?;
+        ensure_supported_shape(&pool).await?;
+        sqlx::migrate!().run(&pool).await?;
+        verify_supported_shape(&pool).await?;
+        Ok(Self { pool })
+    }
+}
+
+/// Databases created before versioned migrations have no `_sqlx_migrations`
+/// table, and some diverged from every shipped schema (e.g. the pre-#9 model
+/// with per-leg categories). The migrations below are `IF NOT EXISTS` no-ops
+/// on those databases, so they would be silently recorded as current while
+/// keeping an unsupported shape. Reject any existing shape that is neither a
+/// fresh database, the untracked master (v1) shape, nor the migrated shape,
+/// before migrating anything.
+async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let transactions = table_columns(pool, "transactions").await?;
+    let legs = table_columns(pool, "legs").await?;
+    if transactions.is_empty() && legs.is_empty() {
+        return Ok(());
+    }
+    let has_category = transactions.iter().any(|c| c == "category_id");
+    let has_source = transactions.iter().any(|c| c == "source");
+    let has_external_id = transactions.iter().any(|c| c == "external_id");
+    let legs_have_category = legs.iter().any(|c| c == "category_id");
+    let import_columns_consistent = has_source == has_external_id;
+    if has_category && !legs_have_category && import_columns_consistent {
+        return Ok(());
+    }
+    Err(unsupported_format())
+}
+
+async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
+    let transactions = table_columns(pool, "transactions").await?;
+    let legs = table_columns(pool, "legs").await?;
+    let shape_ok = transactions.iter().any(|c| c == "category_id")
+        && transactions.iter().any(|c| c == "source")
+        && transactions.iter().any(|c| c == "external_id")
+        && !legs.iter().any(|c| c == "category_id");
+    if shape_ok {
+        Ok(())
+    } else {
+        Err(unsupported_format())
+    }
+}
+
+async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar(&format!("SELECT name FROM pragma_table_info('{table}')"))
+        .fetch_all(pool)
+        .await
+}
+
+fn unsupported_format() -> sqlx::Error {
+    sqlx::Error::Protocol(
+        "unsupported database format: this database does not match any supported \
+         schema version; delete the database file and recreate it"
+            .to_string(),
+    )
+}
+
+pub(super) fn now() -> String {
+    Utc::now().to_rfc3339()
+}
+
+pub(super) fn is_unique_violation(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Database(db) if db.is_unique_violation())
+}
+
+pub(super) fn is_foreign_key_violation(err: &sqlx::Error) -> bool {
+    matches!(err, sqlx::Error::Database(db)
+        if db.is_foreign_key_violation()
+            // SQLite reports a failed FK action (e.g. RESTRICT on DELETE) under
+            // extended code 1811, not 787. This schema has no triggers, so 1811
+            // can only mean an FK action failed here.
+            || db.code().as_deref() == Some("1811"))
+}
+
+pub(super) fn map_db(err: sqlx::Error) -> StoreError {
+    if is_unique_violation(&err) {
+        // Call sites that know which name was involved check for it first
+        // and return a specific message; this fallback covers races on
+        // those checks and other unique indexes without claiming a name
+        // was the cause.
+        StoreError::Conflict("unique constraint violated".to_string())
+    } else if is_foreign_key_violation(&err) {
+        StoreError::Invalid("referenced record does not exist".to_string())
+    } else {
+        StoreError::Internal(err.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn store() -> SqliteStore {
+        SqliteStore::connect("sqlite::memory:").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn duplicate_name_error_maps_to_conflict() {
+        let store = store().await;
+        let insert =
+            "INSERT INTO accounts (name, kind, created_at) VALUES ('Checking', 'wallet', 'now')";
+        sqlx::query(insert).execute(&store.pool).await.unwrap();
+        let err = sqlx::query(insert).execute(&store.pool).await.unwrap_err();
+        // The fallback must stay neutral: map_db cannot know which unique
+        // constraint fired, so it must not claim a name was involved.
+        assert!(matches!(
+            map_db(err),
+            StoreError::Conflict(ref message) if message == "unique constraint violated"
+        ));
+    }
+
+    #[tokio::test]
+    async fn foreign_key_error_maps_to_invalid() {
+        let store = store().await;
+        let tx = sqlx::query(
+            "INSERT INTO transactions (date, description, created_at, updated_at) \
+             VALUES ('2026-01-10', 'Bread', 'now', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let err = sqlx::query(
+            "INSERT INTO legs (transaction_id, account_id, amount_cents) VALUES (?, 9999, -500)",
+        )
+        .bind(tx.last_insert_rowid())
+        .execute(&store.pool)
+        .await
+        .unwrap_err();
+        assert!(matches!(map_db(err), StoreError::Invalid(_)));
+    }
+
+    #[tokio::test]
+    async fn foreign_key_error_is_detected_for_account_delete() {
+        let store = store().await;
+        let account = sqlx::query(
+            "INSERT INTO accounts (name, kind, created_at) VALUES ('Checking', 'wallet', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let account_id = account.last_insert_rowid();
+        let tx = sqlx::query(
+            "INSERT INTO transactions (date, description, created_at, updated_at) \
+             VALUES ('2026-01-10', 'Bread', 'now', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO legs (transaction_id, account_id, amount_cents) VALUES (?, ?, -500)",
+        )
+        .bind(tx.last_insert_rowid())
+        .bind(account_id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let err = sqlx::query("DELETE FROM accounts WHERE id = ?")
+            .bind(account_id)
+            .execute(&store.pool)
+            .await
+            .unwrap_err();
+        assert!(is_foreign_key_violation(&err));
+    }
+}
