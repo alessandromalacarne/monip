@@ -30,6 +30,7 @@ vi.mock('../../lib/api', () => ({
     listAccounts: vi.fn(),
     listPluggyAccounts: vi.fn(),
     syncPluggy: vi.fn(),
+    getFeatures: vi.fn(),
   },
 }));
 
@@ -38,6 +39,13 @@ const listPluggyAccounts = api.listPluggyAccounts as unknown as ReturnType<
   typeof vi.fn
 >;
 const syncPluggy = api.syncPluggy as unknown as ReturnType<typeof vi.fn>;
+const getFeatures = api.getFeatures as unknown as ReturnType<typeof vi.fn>;
+
+const storedCredentials = {
+  client_id: 'cid',
+  client_secret: 's3cr3t',
+  item_id: 'item-1',
+};
 
 const walletAccounts = [
   { id: 1, name: 'Wallet', kind: 'wallet' },
@@ -93,6 +101,11 @@ async function readyPage() {
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.setItem('monip:token', 'secret');
+  window.localStorage.setItem(
+    'monip:pluggy-credentials',
+    JSON.stringify(storedCredentials),
+  );
+  getFeatures.mockResolvedValue({ pluggy: true });
   listAccounts.mockResolvedValue(walletAccounts);
   listPluggyAccounts.mockResolvedValue(pluggyAccounts);
   syncPluggy.mockResolvedValue(emptyReport);
@@ -131,9 +144,11 @@ describe('pluggy +page sync report', () => {
     });
     // Blank dates are omitted so the server applies its 90-day default.
     expect(syncPluggy.mock.calls[0]![0]).toEqual({
+      credentials: storedCredentials,
       wallet_account_id: 3,
       pluggy_account_id: 'pluggy-bank-1',
     });
+    expect(listPluggyAccounts).toHaveBeenCalledWith(storedCredentials);
 
     expect(
       await screen.findByRole('heading', { name: 'Sync report' }),
@@ -193,6 +208,7 @@ describe('pluggy +page account selection', () => {
       expect(syncPluggy).toHaveBeenCalledTimes(1);
     });
     expect(syncPluggy.mock.calls[0]![0]).toEqual({
+      credentials: storedCredentials,
       wallet_account_id: 1,
       pluggy_account_id: 'pluggy-bank-1',
       date_from: '2026-01-01',
@@ -202,19 +218,29 @@ describe('pluggy +page account selection', () => {
 });
 
 describe('pluggy +page errors', () => {
-  it('explains the missing configuration when Pluggy answers 422 on load', async () => {
-    listPluggyAccounts.mockRejectedValue(
-      new ApiError(422, 'pluggy is not configured'),
-    );
+  it('asks for credentials when none are stored and does not call Pluggy', async () => {
+    window.localStorage.removeItem('monip:pluggy-credentials');
     render(Page);
 
-    await waitFor(() => {
-      expect(screen.getByText(/Pluggy is not configured/)).toBeTruthy();
-    });
-    expect(screen.getByText(/MONIP_PLUGGY_CLIENT_ID/)).toBeTruthy();
+    expect(await screen.findByLabelText(/Client secret/)).toBeTruthy();
+    expect(screen.getByLabelText(/Client ID/)).toBeTruthy();
+    expect(screen.getByLabelText(/Item ID/)).toBeTruthy();
+    expect(listPluggyAccounts).not.toHaveBeenCalled();
     expect(
       screen.queryByRole('button', { name: 'Sync transactions' }),
     ).toBeNull();
+  });
+
+  it('explains that Pluggy is not enabled on this server when the flag is off', async () => {
+    getFeatures.mockResolvedValue({ pluggy: false });
+    render(Page);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Pluggy is not enabled on this server/),
+      ).toBeTruthy();
+    });
+    expect(listPluggyAccounts).not.toHaveBeenCalled();
   });
 
   it('shows the sync error and keeps the form when syncing fails', async () => {

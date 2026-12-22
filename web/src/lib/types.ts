@@ -73,7 +73,18 @@ export interface PluggyAccount {
   currencyCode: string | null;
 }
 
+export interface PluggyCredentials {
+  client_id: string;
+  client_secret: string;
+  item_id: string;
+}
+
+export interface Features {
+  pluggy: boolean;
+}
+
 export interface SyncPayload {
+  credentials: PluggyCredentials;
   wallet_account_id: number;
   pluggy_account_id: string;
   date_from?: string;

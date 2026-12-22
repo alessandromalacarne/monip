@@ -5,8 +5,10 @@ import type {
   Category,
   CategoryPayload,
   Dashboard,
+  Features,
   NewTransaction,
   PluggyAccount,
+  PluggyCredentials,
   SyncPayload,
   SyncReport,
   Transaction,
@@ -115,8 +117,14 @@ export const api = {
     const query = params.toString();
     return request<Dashboard>(`/api/dashboard${query ? `?${query}` : ''}`);
   },
-  listPluggyAccounts(): Promise<PluggyAccount[]> {
-    return request<PluggyAccount[]>('/api/pluggy/accounts');
+  getFeatures(): Promise<Features> {
+    return request<Features>('/api/features');
+  },
+  listPluggyAccounts(credentials: PluggyCredentials): Promise<PluggyAccount[]> {
+    return request<PluggyAccount[]>('/api/pluggy/accounts', {
+      method: 'POST',
+      body: JSON.stringify({ credentials }),
+    });
   },
   syncPluggy(payload: SyncPayload): Promise<SyncReport> {
     return request<SyncReport>('/api/pluggy/sync', {

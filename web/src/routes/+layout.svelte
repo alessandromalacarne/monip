@@ -2,10 +2,22 @@
   import '../app.css';
   import { goto, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
+  import { onMount } from 'svelte';
+  import { api } from '../lib/api';
   import { clearToken } from '../lib/token';
   import type { Snippet } from 'svelte';
 
   let { children }: { children: Snippet } = $props();
+
+  let pluggyEnabled = $state(false);
+
+  onMount(async () => {
+    try {
+      pluggyEnabled = (await api.getFeatures()).pluggy;
+    } catch {
+      pluggyEnabled = false;
+    }
+  });
 
   const isLogin = $derived(page.url.pathname === '/login');
 
@@ -37,12 +49,14 @@
       >
         Operation
       </a>
-      <a
-        href="/pluggy"
-        aria-current={page.url.pathname === '/pluggy' ? 'page' : undefined}
-      >
-        Pluggy
-      </a>
+      {#if pluggyEnabled}
+        <a
+          href="/pluggy"
+          aria-current={page.url.pathname === '/pluggy' ? 'page' : undefined}
+        >
+          Pluggy
+        </a>
+      {/if}
       <a
         href="/accounts"
         aria-current={page.url.pathname === '/accounts' ? 'page' : undefined}
