@@ -23,7 +23,11 @@ body {
   margin: 0;
   background: var(--background);
   color: inherit;
-  font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
 }
 
 header {

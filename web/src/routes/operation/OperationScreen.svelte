@@ -1,6 +1,10 @@
 <script lang="ts">
   import { todayIso } from '../../lib/date';
-  import { appendDigit, backspaceDigit, MAX_DIGIT_ENTRY_CENTS } from '../../lib/digitEntry';
+  import {
+    appendDigit,
+    backspaceDigit,
+    MAX_DIGIT_ENTRY_CENTS,
+  } from '../../lib/digitEntry';
   import { centsToDecimalInput, formatCents } from '../../lib/money';
   import type { Account, Category, NewTransaction } from '../../lib/types';
 
@@ -36,9 +40,13 @@
     else if (step === 'from' || step === 'to') accountSearchInput?.focus();
   });
 
-  const fromAccount = $derived(accounts.find((account) => account.id === fromId));
+  const fromAccount = $derived(
+    accounts.find((account) => account.id === fromId),
+  );
   const toAccount = $derived(accounts.find((account) => account.id === toId));
-  const toOptions = $derived(accounts.filter((account) => account.id !== fromId));
+  const toOptions = $derived(
+    accounts.filter((account) => account.id !== fromId),
+  );
 
   // Account search matches a case-insensitive substring of the account name.
   function matchesAccountQuery(account: Account) {
@@ -170,8 +178,8 @@
         category_id: categoryId === '' ? null : categoryId,
         legs: [
           { account_id: fromId, amount_cents: -cents },
-          { account_id: toId, amount_cents: cents }
-        ]
+          { account_id: toId, amount_cents: cents },
+        ],
       });
       // Only a real save advances to Approved. False means the save handled
       // the failure itself (401 redirect in flight); stay on Details.
@@ -254,14 +262,16 @@
           />
         </label>
         <p class="hint">
-          Type the amount — digits build the cents (1250 → R$ 12,50) — then press
-          Enter or Continue.
+          Type the amount — digits build the cents (1250 → R$ 12,50) — then
+          press Enter or Continue.
         </p>
       </div>
     {:else if step === 'from'}
       <div class="step">
         <h2>From</h2>
-        <p class="hint">{formatCents(cents)} · tap an account or search by name</p>
+        <p class="hint">
+          {formatCents(cents)} · tap an account or search by name
+        </p>
         <label class="account-search">
           <span class="visually-hidden">Search accounts</span>
           <input
@@ -295,7 +305,8 @@
       <div class="step">
         <h2>To</h2>
         <p class="hint">
-          {formatCents(cents)} · {fromAccount?.name} → tap an account or search by name
+          {formatCents(cents)} · {fromAccount?.name} → tap an account or search by
+          name
         </p>
         <label class="account-search">
           <span class="visually-hidden">Search accounts</span>
@@ -329,7 +340,9 @@
     {:else if step === 'details'}
       <div class="step">
         <h2>Details</h2>
-        <p class="summary">{formatCents(cents)} · {fromAccount?.name} → {toAccount?.name}</p>
+        <p class="summary">
+          {formatCents(cents)} · {fromAccount?.name} → {toAccount?.name}
+        </p>
         <div class="details-fields">
           <label>
             Description
@@ -342,7 +355,12 @@
           </label>
           <label>
             Date
-            <input type="date" bind:value={date} required disabled={submitting} />
+            <input
+              type="date"
+              bind:value={date}
+              required
+              disabled={submitting}
+            />
           </label>
           <label>
             Category
@@ -358,7 +376,9 @@
           <p class="screen-error" role="alert">{error}</p>
         {/if}
         <p class="hint">
-          {submitting ? 'Processing…' : 'Optional — press Enter or Confirm operation.'}
+          {submitting
+            ? 'Processing…'
+            : 'Optional — press Enter or Confirm operation.'}
         </p>
       </div>
     {:else}
@@ -412,7 +432,9 @@
           </button>
         {/if}
       {:else}
-        <button type="button" class="action primary" onclick={reset}>New operation</button>
+        <button type="button" class="action primary" onclick={reset}>
+          New operation
+        </button>
         <a class="action secondary" href="/transactions">View transactions</a>
       {/if}
     </div>

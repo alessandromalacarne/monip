@@ -3,7 +3,12 @@
   import { onMount } from 'svelte';
   import { api, ApiError } from '../../lib/api';
   import { clearToken } from '../../lib/token';
-  import type { Account, PluggyAccount, SyncPayload, SyncReport } from '../../lib/types';
+  import type {
+    Account,
+    PluggyAccount,
+    SyncPayload,
+    SyncReport,
+  } from '../../lib/types';
 
   let accounts = $state<Account[]>([]);
   let pluggyAccounts = $state<PluggyAccount[]>([]);
@@ -18,14 +23,16 @@
   let syncing = $state(false);
   let report = $state<SyncReport | null>(null);
 
-  const wallets = $derived(accounts.filter((account) => account.kind === 'wallet'));
+  const wallets = $derived(
+    accounts.filter((account) => account.kind === 'wallet'),
+  );
   const selectedPluggyAccount = $derived(
-    pluggyAccounts.find((account) => account.id === pluggyAccountId)
+    pluggyAccounts.find((account) => account.id === pluggyAccountId),
   );
   const canSync = $derived(
     selectedPluggyAccount?.type === 'BANK' &&
       selectedPluggyAccount.currencyCode === 'BRL' &&
-      walletAccountId !== ''
+      walletAccountId !== '',
   );
 
   async function handleUnauthorized(err: unknown): Promise<boolean> {
@@ -44,7 +51,7 @@
     try {
       [accounts, pluggyAccounts] = await Promise.all([
         api.listAccounts(),
-        api.listPluggyAccounts()
+        api.listPluggyAccounts(),
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
@@ -53,7 +60,10 @@
         if (err instanceof ApiError && err.status === 422) {
           notConfigured = true;
         } else {
-          error = err instanceof Error ? err.message : 'Could not load Pluggy accounts';
+          error =
+            err instanceof Error
+              ? err.message
+              : 'Could not load Pluggy accounts';
         }
       }
     } finally {
@@ -72,7 +82,7 @@
 
     const payload: SyncPayload = {
       wallet_account_id: Number(walletAccountId),
-      pluggy_account_id: pluggyAccountId
+      pluggy_account_id: pluggyAccountId,
     };
     if (dateFrom) payload.date_from = dateFrom;
     if (dateTo) payload.date_to = dateTo;
@@ -82,7 +92,8 @@
     } catch (err) {
       syncing = false;
       if (!(await handleUnauthorized(err))) {
-        actionError = err instanceof Error ? err.message : 'Could not sync transactions';
+        actionError =
+          err instanceof Error ? err.message : 'Could not sync transactions';
       }
       return;
     }
@@ -100,9 +111,11 @@
   <p>Loading…</p>
 {:else if notConfigured}
   <p>
-    Pluggy is not configured on this server. Set <code>MONIP_PLUGGY_CLIENT_ID</code>,
-    <code>MONIP_PLUGGY_CLIENT_SECRET</code> and <code>MONIP_PLUGGY_ITEM_ID</code>, then restart
-    Monip to enable bank sync.
+    Pluggy is not configured on this server. Set <code>
+      MONIP_PLUGGY_CLIENT_ID
+    </code>,
+    <code>MONIP_PLUGGY_CLIENT_SECRET</code> and
+    <code>MONIP_PLUGGY_ITEM_ID</code>, then restart Monip to enable bank sync.
   </p>
 {:else if error}
   <p class="error" role="alert">{error}</p>
@@ -115,7 +128,9 @@
         <option value="">Choose a Pluggy account…</option>
         {#each pluggyAccounts as account (account.id)}
           <option value={account.id}>
-            {account.name} ({account.type}{account.subtype ? ` · ${account.subtype}` : ''} ·
+            {account.name} ({account.type}{account.subtype
+              ? ` · ${account.subtype}`
+              : ''} ·
             {account.currencyCode ?? '?'})
           </option>
         {/each}
@@ -123,7 +138,8 @@
     </label>
     {#if selectedPluggyAccount && !canSync}
       <p class="muted">
-        Only BANK accounts in BRL can be synced; other accounts are listed but not imported.
+        Only BANK accounts in BRL can be synced; other accounts are listed but
+        not imported.
       </p>
     {/if}
     <label>
@@ -137,7 +153,9 @@
     </label>
     {#if wallets.length === 0}
       <p class="muted">
-        No wallet accounts yet. Add one on the <a href="/accounts">Accounts page</a> first.
+        No wallet accounts yet. Add one on the <a href="/accounts">
+          Accounts page
+        </a> first.
       </p>
     {/if}
     <label>
@@ -169,16 +187,30 @@
         <tr><th>Created</th><td>{report.created}</td></tr>
         <tr><th>Duplicates</th><td>{report.duplicates}</td></tr>
         <tr><th>Skipped (pending)</th><td>{report.skipped_pending}</td></tr>
-        <tr><th>Skipped (no counterparty)</th><td>{report.skipped_no_counterparty}</td></tr>
-        <tr><th>Skipped (unsupported)</th><td>{report.skipped_unsupported}</td></tr>
-        <tr><th>Skipped (name collision)</th><td>{report.skipped_name_collision}</td></tr>
+        <tr>
+          <th>Skipped (no counterparty)</th><td>
+            {report.skipped_no_counterparty}
+          </td>
+        </tr>
+        <tr>
+          <th>Skipped (unsupported)</th><td>{report.skipped_unsupported}</td>
+        </tr>
+        <tr>
+          <th>Skipped (name collision)</th><td>
+            {report.skipped_name_collision}
+          </td>
+        </tr>
       </tbody>
     </table>
     {#if report.name_collisions.length > 0}
       <h3>Name collisions</h3>
       <p class="muted">
-        These counterparties already exist as a non-external account, so their transactions were
-        skipped. Rename one of them on the <a href="/accounts">Accounts page</a> and sync again.
+        These counterparties already exist as a non-external account, so their
+        transactions were skipped. Rename one of them on the <a
+          href="/accounts"
+        >
+          Accounts page
+        </a> and sync again.
       </p>
       <ul>
         {#each report.name_collisions as collision (collision.account_id)}

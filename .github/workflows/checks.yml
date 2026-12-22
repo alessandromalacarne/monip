@@ -1,0 +1,225 @@
+name: Checks
+
+# Reusable audit + guardrails gate, called by ci.yml on every push/PR.
+# One definition so local `mido` runs and CI judge by the same `.mido.toml`.
+on:
+  workflow_call:
+
+jobs:
+  audit-rust:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit
+
+      # cargo audit has no severity floor, so gate like npm's
+      # --audit-level=high below: print the full report, fail only when an
+      # advisory scores 7.0+. Medium-and-below stays visible in the log.
+      # (Today that is RUSTSEC-2026-0459, 6.8, via sqlx's libsqlite3-sys.)
+      - name: Audit dependencies (high severity and above)
+        run: |
+          python3 - <<'PY'
+          import re, subprocess, sys
+
+          # --color never, plus ANSI-stripping below: the runner sets
+          # CARGO_TERM_COLOR=always, which puts escape codes between
+          # "Severity:" and the score and would hide it from the regex.
+          run = subprocess.run(
+              ["cargo", "audit", "--color", "never"],
+              capture_output=True, text=True,
+          )
+          ansi = re.compile(r"\x1b\[[0-9;]*m")
+          stdout = ansi.sub("", run.stdout)
+          print(stdout)
+          print(run.stderr, file=sys.stderr)
+          scores = [
+              float(score)
+              for score in re.findall(r"Severity:\s+(\d+\.\d+)", stdout)
+          ]
+          high = [score for score in scores if score >= 7.0]
+          if high:
+              print(f"failing: advisory severity {high} >= 7.0", file=sys.stderr)
+              sys.exit(1)
+          if run.returncode != 0 and not scores:
+              print("failing: cargo audit could not complete", file=sys.stderr)
+              sys.exit(1)
+          if scores:
+              print(f"advisories below the gate: {scores}")
+          PY
+
+  audit-web:
+    name: npm audit (web)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      # Dev tooling does not ship, so only production dependencies are gated.
+      # High and critical advisories fail the build.
+      - name: Audit production dependencies
+        working-directory: web
+        run: npm audit --omit=dev --audit-level=high
+
+  guardrails-rust:
+    name: mido (rust)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+
+      # tokei + rust-code-analysis-cli are what mido's size/analysis gates
+      # measure with (exit 127 INCOMPLETE without on the runner).
+      # install-action has no prebuilt for them (its binstall fallback fails
+      # to resolve), so build from source. Note the -cli crate: the
+      # rust-code-analysis crate itself ships no binary.
+      - name: Install tokei and rust-code-analysis
+        run: cargo install --locked tokei rust-code-analysis-cli
+
+      - name: Install mido
+        env:
+          MIDO_VERSION: v0.5.0
+        run: |
+          base="https://github.com/alessandromalacarne/mido/releases/download/${MIDO_VERSION}"
+          archive="mido-${MIDO_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/SHA256SUMS" "$base/SHA256SUMS"
+          (cd "$RUNNER_TEMP" && grep " $archive\$" SHA256SUMS | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "$RUNNER_TEMP/mido-${MIDO_VERSION}-x86_64-unknown-linux-musl/mido" "$HOME/.local/bin/mido"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The mutation gate is waived in .mido.toml, so only the other gates run.
+      - name: Run the mido ladder
+        run: >-
+          mido --lang rust -p workspace
+          --gate syntax --gate size --gate analysis --gate tests --gate coverage
+          --report .mido/report-rust.md
+
+      - name: Upload the guardrails report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardrails-report-rust
+          path: .mido/report-rust.md
+          if-no-files-found: ignore
+
+  guardrails-web:
+    name: mido (web)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      # `npm ci` runs the prepare script (svelte-kit sync), which generates
+      # the .svelte-kit/tsconfig.json svelte-check extends.
+      - name: Install dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Install mido
+        env:
+          MIDO_VERSION: v0.5.0
+        run: |
+          base="https://github.com/alessandromalacarne/mido/releases/download/${MIDO_VERSION}"
+          archive="mido-${MIDO_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/SHA256SUMS" "$base/SHA256SUMS"
+          (cd "$RUNNER_TEMP" && grep " $archive\$" SHA256SUMS | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "$RUNNER_TEMP/mido-${MIDO_VERSION}-x86_64-unknown-linux-musl/mido" "$HOME/.local/bin/mido"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The mutation gate is waived in .mido.toml, so only the other gates run.
+      - name: Run the mido ladder
+        run: >-
+          mido --lang typescript -p web
+          --gate syntax --gate size --gate analysis --gate tests --gate coverage
+          --report .mido/report-web.md
+
+      - name: Upload the guardrails report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardrails-report-web
+          path: .mido/report-web.md
+          if-no-files-found: ignore

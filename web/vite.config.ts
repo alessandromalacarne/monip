@@ -13,17 +13,17 @@ export default defineConfig({
         assets: 'dist',
         fallback: 'index.html',
         precompress: false,
-        strict: true
-      })
-    })
+        strict: true,
+      }),
+    }),
   ],
   server: {
     proxy: {
       '/api': 'http://127.0.0.1:3000',
-      '/health': 'http://127.0.0.1:3000'
-    }
+      '/health': 'http://127.0.0.1:3000',
+    },
   },
   test: {
-    include: ['src/**/*.{test,spec}.{ts,js}']
-  }
+    include: ['src/**/*.{test,spec}.{ts,js}'],
+  },
 });

@@ -1,0 +1,72 @@
+# .mido.toml — guardrails gate configuration
+#
+# Two language modules share this file, one per CI leg: the root sections are
+# the Rust workspace's (mido runs them with `--lang rust`), and
+# `[targets.web.*]` overrides them for the SvelteKit app (`--lang typescript`).
+# Thresholds are the flashnotes/mido defaults on both sides.
+version = 1
+
+[syntax]
+format    = ["cargo", "fmt", "--check"]
+lint      = ["cargo", "clippy", "--all-targets", "--all-features", "--", "-D", "warnings"]
+typecheck = ["cargo", "check"]
+
+[size]
+tool           = "tokei"       # the rust module measures with tokei
+file_loc       = { warn = 300, fail = 500 }  # non-blank, non-comment lines per file
+function_loc   = { warn = 40,  fail = 60  }  # lines per function
+complexity     = { warn = 10,  fail = 15  }  # cyclomatic or cognitive, per function
+nesting        = { warn = 3,   fail = 4   }  # deepest block nesting
+
+# No mi_min here: the rust defaults supply the floor (20), and a root mi_min
+# would be inherited by the web run, where eslint reports no maintainability
+# index — a floor no reading can back is INCOMPLETE, never a pass.
+[analysis]
+tool          = "rust-code-analysis"  # the rust module measures with rust-code-analysis
+cognitive_max = 15        # cognitive complexity, per function
+
+[tests]
+command      = ["cargo", "test", "--all-features"]
+timeout_secs = 900
+
+[coverage]
+command          = ["cargo", "llvm-cov", "--all-features", "--lcov", "--output-path", "lcov.info"]
+coverage_min     = 80   # percent total line coverage of the measured target
+total_drop_max   = 0    # percentage points of total coverage you tolerate losing
+
+# Waived, like flashnotes: the sweep is a local gate, and CI runs only up to
+# coverage. Re-enable by deleting `enabled`; the modules' defaults supply the
+# commands (cargo mutants / stryker).
+[mutation]
+enabled = false
+
+# web — SvelteKit + vitest, prettier(+svelte plugin) for format, eslint for
+# lint and for mido's size/analysis measurement (web/eslint.config.js carries
+# the sonarjs plugin and the svelte rules), svelte-check for types.
+[targets.web.syntax]
+format    = ["npx", "--no-install", "prettier", "--check", "."]
+lint      = ["npx", "--no-install", "eslint", "."]
+typecheck = ["npx", "--no-install", "svelte-check", "--tsconfig", "./tsconfig.json"]
+
+# Thresholds inherit the root values above (identical on both sides); only the
+# measuring tool differs.
+[targets.web.size]
+tool = "eslint"
+
+[targets.web.analysis]
+tool          = "eslint"
+cognitive_max = 15
+# no mi_min: eslint reports no maintainability index (see the root note).
+
+# `--no-color`: the gate reads the reporter's own `Tests N passed` line, and an
+# ANSI-wrapped summary never matches mido's pattern (false FAIL, exit 0).
+[targets.web.tests]
+command      = ["npx", "vitest", "run", "--no-color"]
+timeout_secs = 900
+
+[targets.web.coverage]
+command      = ["npx", "vitest", "run", "--coverage", "--coverage.reporter=lcov", "--coverage.reportsDirectory=coverage"]
+coverage_min = 80
+
+[failure]
+max_attempts_per_gate = 3

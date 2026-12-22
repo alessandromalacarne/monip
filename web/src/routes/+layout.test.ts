@@ -34,7 +34,7 @@ describe('token gate (root layout load)', () => {
   it('lets the request through when a token is stored', async () => {
     saveToken('secret-token');
     await expect(Promise.resolve(load(eventAt('/accounts')))).resolves.toEqual({
-      token: 'secret-token'
+      token: 'secret-token',
     });
   });
 });

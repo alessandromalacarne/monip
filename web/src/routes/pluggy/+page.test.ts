@@ -1,12 +1,18 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Page from './+page.svelte';
 import { api, ApiError } from '../../lib/api';
 
 const navigation = vi.hoisted(() => ({
   goto: vi.fn(async (_path: string) => {}),
-  invalidateAll: vi.fn(async () => {})
+  invalidateAll: vi.fn(async () => {}),
 }));
 
 vi.mock('$app/navigation', () => navigation);
@@ -23,18 +29,20 @@ vi.mock('../../lib/api', () => ({
   api: {
     listAccounts: vi.fn(),
     listPluggyAccounts: vi.fn(),
-    syncPluggy: vi.fn()
-  }
+    syncPluggy: vi.fn(),
+  },
 }));
 
 const listAccounts = api.listAccounts as unknown as ReturnType<typeof vi.fn>;
-const listPluggyAccounts = api.listPluggyAccounts as unknown as ReturnType<typeof vi.fn>;
+const listPluggyAccounts = api.listPluggyAccounts as unknown as ReturnType<
+  typeof vi.fn
+>;
 const syncPluggy = api.syncPluggy as unknown as ReturnType<typeof vi.fn>;
 
 const walletAccounts = [
   { id: 1, name: 'Wallet', kind: 'wallet' },
   { id: 2, name: 'Padaria', kind: 'external' },
-  { id: 3, name: 'Savings', kind: 'wallet' }
+  { id: 3, name: 'Savings', kind: 'wallet' },
 ];
 
 const pluggyAccounts = [
@@ -43,15 +51,15 @@ const pluggyAccounts = [
     type: 'BANK',
     subtype: 'CHECKING_ACCOUNT',
     name: 'Mercado Pago',
-    currencyCode: 'BRL'
+    currencyCode: 'BRL',
   },
   {
     id: 'pluggy-credit-1',
     type: 'CREDIT',
     subtype: 'CREDIT_CARD',
     name: 'Credit card',
-    currencyCode: 'BRL'
-  }
+    currencyCode: 'BRL',
+  },
 ];
 
 const emptyReport = {
@@ -61,7 +69,7 @@ const emptyReport = {
   skipped_no_counterparty: 0,
   skipped_unsupported: 0,
   skipped_name_collision: 0,
-  name_collisions: []
+  name_collisions: [],
 };
 
 // happy-dom's :checked does not match a selected <option>, and Svelte's
@@ -97,8 +105,14 @@ describe('pluggy +page', () => {
     const submit = await readyPage();
     expect((submit as HTMLButtonElement).disabled).toBe(true);
 
-    await selectOption(screen.getByLabelText(/Pluggy account/) as HTMLSelectElement, 'pluggy-bank-1');
-    await selectOption(screen.getByLabelText(/Monip wallet/) as HTMLSelectElement, '3');
+    await selectOption(
+      screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
+      'pluggy-bank-1',
+    );
+    await selectOption(
+      screen.getByLabelText(/Monip wallet/) as HTMLSelectElement,
+      '3',
+    );
     await waitFor(() => {
       expect((submit as HTMLButtonElement).disabled).toBe(false);
     });
@@ -108,7 +122,7 @@ describe('pluggy +page', () => {
       created: 2,
       duplicates: 1,
       skipped_pending: 1,
-      name_collisions: [{ name: 'Loja do Ze', account_id: 1, kind: 'wallet' }]
+      name_collisions: [{ name: 'Loja do Ze', account_id: 1, kind: 'wallet' }],
     });
     await fireEvent.click(submit);
 
@@ -118,34 +132,59 @@ describe('pluggy +page', () => {
     // Blank dates are omitted so the server applies its 90-day default.
     expect(syncPluggy.mock.calls[0]![0]).toEqual({
       wallet_account_id: 3,
-      pluggy_account_id: 'pluggy-bank-1'
+      pluggy_account_id: 'pluggy-bank-1',
     });
 
-    expect(await screen.findByRole('heading', { name: 'Sync report' })).toBeTruthy();
-    expect(screen.getByText('Created').nextElementSibling?.textContent).toContain('2');
-    expect(screen.getByText('Duplicates').nextElementSibling?.textContent).toContain('1');
-    expect(screen.getByText('Skipped (pending)').nextElementSibling?.textContent).toContain('1');
+    expect(
+      await screen.findByRole('heading', { name: 'Sync report' }),
+    ).toBeTruthy();
+    expect(
+      screen.getByText('Created').nextElementSibling?.textContent,
+    ).toContain('2');
+    expect(
+      screen.getByText('Duplicates').nextElementSibling?.textContent,
+    ).toContain('1');
+    expect(
+      screen.getByText('Skipped (pending)').nextElementSibling?.textContent,
+    ).toContain('1');
     expect(screen.getByText(/Loja do Ze/)).toBeTruthy();
   });
 
   it('ignores the external account and disables sync for a credit account', async () => {
     const submit = await readyPage();
-    const walletSelect = screen.getByLabelText(/Monip wallet/) as HTMLSelectElement;
-    const optionValues = Array.from(walletSelect.options).map((option) => option.value);
+    const walletSelect = screen.getByLabelText(
+      /Monip wallet/,
+    ) as HTMLSelectElement;
+    const optionValues = Array.from(walletSelect.options).map(
+      (option) => option.value,
+    );
     // Only wallet-kind Monip accounts are offered.
     expect(optionValues).toEqual(['', '1', '3']);
 
-    await selectOption(screen.getByLabelText(/Pluggy account/) as HTMLSelectElement, 'pluggy-credit-1');
+    await selectOption(
+      screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
+      'pluggy-credit-1',
+    );
     await selectOption(walletSelect, '1');
     expect((submit as HTMLButtonElement).disabled).toBe(true);
   });
 
   it('sends explicit dates when both are filled in', async () => {
     const submit = await readyPage();
-    await selectOption(screen.getByLabelText(/Pluggy account/) as HTMLSelectElement, 'pluggy-bank-1');
-    await selectOption(screen.getByLabelText(/Monip wallet/) as HTMLSelectElement, '1');
-    await fireEvent.input(screen.getByLabelText(/From/), { target: { value: '2026-01-01' } });
-    await fireEvent.input(screen.getByLabelText(/To/), { target: { value: '2026-03-31' } });
+    await selectOption(
+      screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
+      'pluggy-bank-1',
+    );
+    await selectOption(
+      screen.getByLabelText(/Monip wallet/) as HTMLSelectElement,
+      '1',
+    );
+    await fireEvent.input(screen.getByLabelText(/From/), {
+      target: { value: '2026-01-01' },
+    });
+    await fireEvent.input(screen.getByLabelText(/To/), {
+      target: { value: '2026-03-31' },
+    });
     await fireEvent.click(submit);
 
     await waitFor(() => {
@@ -155,30 +194,44 @@ describe('pluggy +page', () => {
       wallet_account_id: 1,
       pluggy_account_id: 'pluggy-bank-1',
       date_from: '2026-01-01',
-      date_to: '2026-03-31'
+      date_to: '2026-03-31',
     });
   });
 
   it('explains the missing configuration when Pluggy answers 422 on load', async () => {
-    listPluggyAccounts.mockRejectedValue(new ApiError(422, 'pluggy is not configured'));
+    listPluggyAccounts.mockRejectedValue(
+      new ApiError(422, 'pluggy is not configured'),
+    );
     render(Page);
 
     await waitFor(() => {
       expect(screen.getByText(/Pluggy is not configured/)).toBeTruthy();
     });
     expect(screen.getByText(/MONIP_PLUGGY_CLIENT_ID/)).toBeTruthy();
-    expect(screen.queryByRole('button', { name: 'Sync transactions' })).toBeNull();
+    expect(
+      screen.queryByRole('button', { name: 'Sync transactions' }),
+    ).toBeNull();
   });
 
   it('shows the sync error and keeps the form when syncing fails', async () => {
     const submit = await readyPage();
-    await selectOption(screen.getByLabelText(/Pluggy account/) as HTMLSelectElement, 'pluggy-bank-1');
-    await selectOption(screen.getByLabelText(/Monip wallet/) as HTMLSelectElement, '1');
-    syncPluggy.mockRejectedValue(new Error('pluggy sync failed: upstream error: boom'));
+    await selectOption(
+      screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
+      'pluggy-bank-1',
+    );
+    await selectOption(
+      screen.getByLabelText(/Monip wallet/) as HTMLSelectElement,
+      '1',
+    );
+    syncPluggy.mockRejectedValue(
+      new Error('pluggy sync failed: upstream error: boom'),
+    );
     await fireEvent.click(submit);
 
     await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain('upstream error: boom');
+      expect(screen.getByRole('alert').textContent).toContain(
+        'upstream error: boom',
+      );
     });
     expect(screen.queryByRole('heading', { name: 'Sync report' })).toBeNull();
     expect((submit as HTMLButtonElement).disabled).toBe(false);

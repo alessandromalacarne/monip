@@ -1,7 +1,12 @@
 <script lang="ts">
   import { todayIso } from '../../lib/date';
   import { centsToDecimalInput, parseToCents } from '../../lib/money';
-  import type { Account, Category, NewTransaction, Transaction } from '../../lib/types';
+  import type {
+    Account,
+    Category,
+    NewTransaction,
+    Transaction,
+  } from '../../lib/types';
 
   interface Props {
     accounts: Account[];
@@ -18,13 +23,14 @@
   // svelte-ignore state_referenced_locally
   const toLeg = initial?.legs.find((leg) => leg.amount_cents > 0);
   // svelte-ignore state_referenced_locally
-  const defaultFrom = accounts.find((account) => account.kind === 'wallet') ?? accounts[0];
+  const defaultFrom =
+    accounts.find((account) => account.kind === 'wallet') ?? accounts[0];
   // svelte-ignore state_referenced_locally
   const defaultTo = accounts.find((account) => account.id !== defaultFrom?.id);
 
   // svelte-ignore state_referenced_locally
   let amount = $state(
-    fromLeg ? centsToDecimalInput(-fromLeg.amount_cents) : ''
+    fromLeg ? centsToDecimalInput(-fromLeg.amount_cents) : '',
   );
   // svelte-ignore state_referenced_locally
   let fromId = $state(fromLeg?.account_id ?? defaultFrom?.id ?? 0);
@@ -63,8 +69,8 @@
         category_id: categoryId === '' ? null : categoryId,
         legs: [
           { account_id: fromId, amount_cents: -amountCents },
-          { account_id: toId, amount_cents: amountCents }
-        ]
+          { account_id: toId, amount_cents: amountCents },
+        ],
       });
     } catch (err) {
       submitting = false;
@@ -155,7 +161,9 @@
     <button type="submit" disabled={submitting || validationError !== null}>
       {initial ? 'Save transfer' : 'Add transfer'}
     </button>
-    <button type="button" onclick={onCancel} disabled={submitting}>Cancel</button>
+    <button type="button" onclick={onCancel} disabled={submitting}>
+      Cancel
+    </button>
   </div>
 </form>
 

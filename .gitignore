@@ -3,3 +3,6 @@
 /web/node_modules/
 /web/dist/
 /web/.svelte-kit/
+/web/coverage/
+/.mido/
+lcov.info
