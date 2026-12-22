@@ -26,12 +26,19 @@ const CARD_ACCOUNT: &str = "card-account-1";
 struct FakePluggy {
     accounts: Vec<PluggyAccount>,
     transactions: Vec<PluggyTransaction>,
+    accounts_error: bool,
+    transactions_error: bool,
     seen_windows: Arc<Mutex<Vec<(String, String, String)>>>,
 }
 
 #[async_trait]
 impl PluggyApi for FakePluggy {
     async fn accounts(&self, _item_id: &str) -> Result<Vec<PluggyAccount>, PluggyError> {
+        if self.accounts_error {
+            return Err(PluggyError::Upstream(
+                "GET /accounts failed with status 500 (boom)".to_string(),
+            ));
+        }
         Ok(self.accounts.clone())
     }
 
@@ -41,6 +48,11 @@ impl PluggyApi for FakePluggy {
         date_from: &str,
         date_to: &str,
     ) -> Result<Vec<PluggyTransaction>, PluggyError> {
+        if self.transactions_error {
+            return Err(PluggyError::Upstream(
+                "GET /v2/transactions failed with status 500 (boom)".to_string(),
+            ));
+        }
         self.seen_windows.lock().unwrap().push((
             account_id.to_string(),
             date_from.to_string(),
@@ -437,4 +449,175 @@ async fn sqlite_migrations_are_idempotent_on_reopen() {
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].name, "Mercado Pago");
     let _ = std::fs::remove_file(&path);
+}
+
+#[tokio::test]
+async fn sync_counts_unsupported_transactions() {
+    let payer = || {
+        Some(PaymentData {
+            payer: Some(party("Ana Souza")),
+            receiver: None,
+            payment_method: None,
+        })
+    };
+    let receiver = || {
+        Some(PaymentData {
+            payer: None,
+            receiver: Some(party("Padaria")),
+            payment_method: None,
+        })
+    };
+
+    // Zero amount.
+    let zero = tx("tx-zero", Some("prov-zero"), 0.0, "Zero", payer());
+    // Fractional cents.
+    let fractional = tx("tx-frac", Some("prov-frac"), 10.005, "Fractional", payer());
+    // Non-BRL transaction currency.
+    let mut non_brl = tx("tx-usd", Some("prov-usd"), -10.0, "USD purchase", receiver());
+    non_brl.currency_code = Some("USD".to_string());
+    // Malformed Pluggy date.
+    let mut bad_date = tx("tx-baddate", Some("prov-baddate"), -10.0, "Bad date", receiver());
+    bad_date.date = "not-a-date".to_string();
+
+    let mut fake = fake_pluggy();
+    fake.transactions = vec![zero, fractional, non_brl, bad_date];
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["created"], 0);
+    assert_eq!(body["duplicates"], 0);
+    assert_eq!(body["skipped_pending"], 0);
+    assert_eq!(body["skipped_no_counterparty"], 0);
+    assert_eq!(body["skipped_unsupported"], 4);
+
+    let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(txs.unwrap().as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn sync_rejects_existing_non_wallet_account() {
+    let api = Api::new(Some(fake_pluggy())).await;
+    let _wallet_id = api.wallet().await;
+
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/accounts",
+            Some(json!({ "name": "Some Counterparty", "kind": "external" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let external_id = body.unwrap()["id"].as_i64().unwrap();
+
+    let (status, _) = api.sync(external_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn sync_rejects_non_brl_pluggy_account() {
+    let mut fake = fake_pluggy();
+    fake.accounts.push(PluggyAccount {
+        id: "usd-account-1".to_string(),
+        account_type: "BANK".to_string(),
+        subtype: Some("CHECKING_ACCOUNT".to_string()),
+        name: "USD Account".to_string(),
+        currency_code: Some("USD".to_string()),
+    });
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+
+    let (status, _) = api.sync(wallet_id, "usd-account-1").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn sync_rejects_invalid_dates_and_empty_account_and_defaults_single_bounds() {
+    let fake = fake_pluggy();
+    let seen = fake.seen_windows.clone();
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+
+    let post = |payload: Value| {
+        let api = &api;
+        async move {
+            api.send(Method::POST, "/api/pluggy/sync", Some(payload))
+                .await
+        }
+    };
+
+    let (status, _) = post(json!({
+        "wallet_account_id": wallet_id,
+        "pluggy_account_id": MP_ACCOUNT,
+        "date_from": "2026-13-01",
+        "date_to": "2026-01-31",
+    }))
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, _) = post(json!({
+        "wallet_account_id": wallet_id,
+        "pluggy_account_id": MP_ACCOUNT,
+        "date_from": "2026-01-01",
+        "date_to": "31-01-2026",
+    }))
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let (status, _) = api.sync(wallet_id, "   ").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Only date_to given: date_from defaults to 90 days before it.
+    let (status, body) = post(json!({
+        "wallet_account_id": wallet_id,
+        "pluggy_account_id": MP_ACCOUNT,
+        "date_to": "2026-03-31",
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    {
+        let seen = seen.lock().unwrap();
+        let (_, from, to) = seen.last().expect("one fetch window");
+        assert_eq!(to, "2026-03-31");
+        let from = chrono::NaiveDate::parse_from_str(from, "%Y-%m-%d").unwrap();
+        let to = chrono::NaiveDate::parse_from_str(to, "%Y-%m-%d").unwrap();
+        assert_eq!(to.signed_duration_since(from).num_days(), 90);
+    }
+
+    // Only date_from given: date_to defaults to today (UTC).
+    let today = chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string();
+    let (status, body) = post(json!({
+        "wallet_account_id": wallet_id,
+        "pluggy_account_id": MP_ACCOUNT,
+        "date_from": "2026-01-01",
+    }))
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    {
+        let seen = seen.lock().unwrap();
+        let (_, from, to) = seen.last().expect("one fetch window");
+        assert_eq!(from, "2026-01-01");
+        assert_eq!(to, &today);
+    }
+}
+
+#[tokio::test]
+async fn pluggy_upstream_errors_return_500_without_leaking_details() {
+    let mut fake = fake_pluggy();
+    fake.transactions_error = true;
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{body:?}");
+    assert_eq!(body.unwrap()["error"], "internal server error");
+
+    let mut fake = fake_pluggy();
+    fake.accounts_error = true;
+    let api = Api::new(Some(fake)).await;
+    let (status, _) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }
