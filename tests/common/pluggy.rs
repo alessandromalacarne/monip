@@ -10,7 +10,9 @@ use http_body_util::BodyExt;
 use monip::account::AccountStore;
 use monip::api::{AppState, router};
 use monip::category::CategoryStore;
-use monip::pluggy::{Party, PaymentData, PluggyAccount, PluggyApi, PluggyError, PluggyTransaction};
+use monip::pluggy::{
+    Party, PaymentData, PluggyAccount, PluggyApi, PluggyCredentials, PluggyError, PluggyTransaction,
+};
 use monip::sqlite::SqliteStore;
 use monip::sync::PluggySync;
 use monip::transaction::{NewLeg, NewTransaction, TransactionStore};
@@ -18,7 +20,14 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 
 const TOKEN: &str = "test-token";
-const ITEM_ID: &str = "item-1";
+
+pub fn credentials_json() -> Value {
+    json!({
+        "client_id": "cid",
+        "client_secret": "s3cr3t",
+        "item_id": "item-1",
+    })
+}
 pub const MP_ACCOUNT: &str = "mp-account-1";
 pub const CARD_ACCOUNT: &str = "card-account-1";
 
@@ -33,7 +42,10 @@ pub struct FakePluggy {
 
 #[async_trait]
 impl PluggyApi for FakePluggy {
-    async fn accounts(&self, _item_id: &str) -> Result<Vec<PluggyAccount>, PluggyError> {
+    async fn accounts(
+        &self,
+        _credentials: &PluggyCredentials,
+    ) -> Result<Vec<PluggyAccount>, PluggyError> {
         if self.accounts_error {
             return Err(PluggyError::Upstream(
                 "GET /accounts failed with status 500 (boom)".to_string(),
@@ -44,6 +56,7 @@ impl PluggyApi for FakePluggy {
 
     async fn transactions(
         &self,
+        _credentials: &PluggyCredentials,
         account_id: &str,
         date_from: &str,
         date_to: &str,
@@ -164,7 +177,6 @@ impl Api {
         if let Some(fake) = fake {
             state = state.with_pluggy_sync(Some(Arc::new(PluggySync::new(
                 Arc::new(fake),
-                ITEM_ID.to_string(),
                 accounts,
                 transactions,
             ))));
@@ -227,6 +239,7 @@ impl Api {
             Method::POST,
             "/api/pluggy/sync",
             Some(json!({
+                "credentials": credentials_json(),
                 "wallet_account_id": wallet_id,
                 "pluggy_account_id": pluggy_account,
                 "date_from": "2026-01-01",

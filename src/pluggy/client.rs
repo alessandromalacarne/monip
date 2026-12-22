@@ -1,3 +1,4 @@
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -5,7 +6,7 @@ use async_trait::async_trait;
 use serde::Deserialize;
 use tokio::sync::Mutex;
 
-use super::{PluggyAccount, PluggyApi, PluggyError, PluggyTransaction};
+use super::{PluggyAccount, PluggyApi, PluggyCredentials, PluggyError, PluggyTransaction};
 
 #[derive(Deserialize)]
 struct AuthResponse {
@@ -39,86 +40,100 @@ const API_KEY_TTL: Duration = Duration::from_secs(110 * 60);
 const MAX_TRANSACTION_PAGES: usize = 1000;
 const MAX_ACCOUNT_PAGES: usize = 100;
 
+struct CachedApiKey {
+    credentials_hash: u64,
+    api_key: String,
+    expires_at: Instant,
+}
+
 pub struct HttpPluggyClient {
     base_url: String,
-    client_id: String,
-    client_secret: String,
     http: reqwest::Client,
-    api_key: Arc<Mutex<Option<(String, Instant)>>>,
+    // Single-entry cache: a different client's credentials evict the entry.
+    // Only a hash of the credentials is kept, never the secret itself.
+    api_key: Arc<Mutex<Option<CachedApiKey>>>,
 }
 
 impl HttpPluggyClient {
-    pub fn new(
-        base_url: String,
-        client_id: String,
-        client_secret: String,
-    ) -> Result<Self, PluggyError> {
+    pub fn new(base_url: String) -> Result<Self, PluggyError> {
         let http = reqwest::Client::builder()
             .timeout(Duration::from_secs(30))
             .build()
             .map_err(|err| PluggyError::Upstream(format!("building http client: {err}")))?;
         Ok(Self {
             base_url: base_url.trim_end_matches('/').to_string(),
-            client_id,
-            client_secret,
             http,
             api_key: Arc::new(Mutex::new(None)),
         })
     }
 
-    async fn api_key(&self) -> Result<String, PluggyError> {
+    async fn api_key(&self, credentials: &PluggyCredentials) -> Result<String, PluggyError> {
+        let credentials_hash = credentials_hash(credentials);
         let mut cached = self.api_key.lock().await;
-        if let Some((key, expires_at)) = cached.as_ref()
-            && Instant::now() < *expires_at
+        if let Some(entry) = cached.as_ref()
+            && entry.credentials_hash == credentials_hash
+            && Instant::now() < entry.expires_at
         {
-            return Ok(key.clone());
+            return Ok(entry.api_key.clone());
         }
         let response = self
             .http
             .post(format!("{}/auth", self.base_url))
             .json(&serde_json::json!({
-                "clientId": self.client_id,
-                "clientSecret": self.client_secret,
+                "clientId": credentials.client_id,
+                "clientSecret": credentials.client_secret,
             }))
             .send()
             .await
             .map_err(|err| PluggyError::Upstream(format!("POST /auth failed: {err}")))?;
         let parsed: AuthResponse = decode(response, "POST /auth").await?;
         let expires_at = Instant::now() + API_KEY_TTL;
-        *cached = Some((parsed.api_key.clone(), expires_at));
+        *cached = Some(CachedApiKey {
+            credentials_hash,
+            api_key: parsed.api_key.clone(),
+            expires_at,
+        });
         Ok(parsed.api_key)
     }
 
-    async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, PluggyError> {
+    async fn get_json<T: serde::de::DeserializeOwned>(
+        &self,
+        credentials: &PluggyCredentials,
+        path: &str,
+    ) -> Result<T, PluggyError> {
         let url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
             .map_err(|err| PluggyError::Upstream(format!("invalid pluggy url: {err}")))?;
-        self.get_json_url(url, &format!("GET {path}")).await
+        self.get_json_url(credentials, url, &format!("GET {path}"))
+            .await
     }
 
     async fn get_json_query<T: serde::de::DeserializeOwned>(
         &self,
+        credentials: &PluggyCredentials,
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, PluggyError> {
         let mut url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
             .map_err(|err| PluggyError::Upstream(format!("invalid pluggy url: {err}")))?;
         url.query_pairs_mut().extend_pairs(query.iter().copied());
-        self.get_json_url(url, &format!("GET {path}")).await
+        self.get_json_url(credentials, url, &format!("GET {path}"))
+            .await
     }
 
     async fn get_json_url<T: serde::de::DeserializeOwned>(
         &self,
+        credentials: &PluggyCredentials,
         url: reqwest::Url,
         operation: &str,
     ) -> Result<T, PluggyError> {
-        let key = self.api_key().await?;
+        let key = self.api_key(credentials).await?;
         let response = self.send_get(&url, operation, &key).await?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             // The cached key was rejected (revoked or expired ahead of its
             // local TTL): drop it, fetch a fresh one, and retry once. A
             // second 401 falls through to decode as a normal error.
             self.invalidate_api_key(&key).await;
-            let key = self.api_key().await?;
+            let key = self.api_key(credentials).await?;
             let response = self.send_get(&url, operation, &key).await?;
             return decode(response, operation).await;
         }
@@ -143,7 +158,7 @@ impl HttpPluggyClient {
         let mut cached = self.api_key.lock().await;
         // Only clear the entry if it is still the key that was rejected;
         // a concurrent request may already have refreshed it.
-        if matches!(cached.as_ref(), Some((key, _)) if key == used_key) {
+        if matches!(cached.as_ref(), Some(entry) if entry.api_key == used_key) {
             *cached = None;
         }
     }
@@ -171,18 +186,29 @@ async fn decode<T: serde::de::DeserializeOwned>(
         .map_err(|err| PluggyError::Upstream(format!("{operation} returned invalid JSON: {err}")))
 }
 
+fn credentials_hash(credentials: &PluggyCredentials) -> u64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    credentials.client_id.hash(&mut hasher);
+    credentials.client_secret.hash(&mut hasher);
+    hasher.finish()
+}
+
 #[async_trait]
 impl PluggyApi for HttpPluggyClient {
-    async fn accounts(&self, item_id: &str) -> Result<Vec<PluggyAccount>, PluggyError> {
+    async fn accounts(
+        &self,
+        credentials: &PluggyCredentials,
+    ) -> Result<Vec<PluggyAccount>, PluggyError> {
         let mut accounts = Vec::new();
         let mut page = 1_usize;
         loop {
             let page_value = page.to_string();
             let current: AccountsPage = self
                 .get_json_query(
+                    credentials,
                     "/accounts",
                     &[
-                        ("itemId", item_id),
+                        ("itemId", &credentials.item_id),
                         ("page", page_value.as_str()),
                         ("pageSize", "500"),
                     ],
@@ -205,6 +231,7 @@ impl PluggyApi for HttpPluggyClient {
 
     async fn transactions(
         &self,
+        credentials: &PluggyCredentials,
         account_id: &str,
         date_from: &str,
         date_to: &str,
@@ -218,6 +245,7 @@ impl PluggyApi for HttpPluggyClient {
             let current: TransactionsPage = if first {
                 first = false;
                 self.get_json_query(
+                    credentials,
                     "/v2/transactions",
                     &[
                         ("accountId", account_id),
@@ -227,7 +255,7 @@ impl PluggyApi for HttpPluggyClient {
                 )
                 .await?
             } else {
-                self.get_json(&path).await?
+                self.get_json(credentials, &path).await?
             };
             transactions.extend(current.results);
             match current.next {
