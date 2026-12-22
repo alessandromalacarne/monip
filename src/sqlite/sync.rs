@@ -1,0 +1,68 @@
+use async_trait::async_trait;
+use sqlx::Transaction;
+use sqlx::sqlite::Sqlite;
+
+use super::SqliteStore;
+use super::accounts::{create_account_on, get_account_on, list_accounts_on};
+use super::map_db;
+use super::transactions::create_imported_on;
+use crate::account::{Account, AccountKind};
+use crate::error::StoreError;
+use crate::sync::{ImportSession, ImportStore};
+use crate::transaction::{NewTransaction, Transaction as LedgerTransaction};
+
+struct SqliteImportSession<'c> {
+    tx: Transaction<'c, Sqlite>,
+}
+
+#[async_trait]
+impl ImportSession for SqliteImportSession<'_> {
+    async fn list_accounts(&mut self) -> Result<Vec<Account>, StoreError> {
+        list_accounts_on(&mut self.tx).await
+    }
+
+    async fn get_account(&mut self, id: i64) -> Result<Option<Account>, StoreError> {
+        get_account_on(&mut self.tx, id).await
+    }
+
+    async fn create_account(
+        &mut self,
+        name: &str,
+        kind: AccountKind,
+    ) -> Result<Account, StoreError> {
+        create_account_on(&mut self.tx, name, kind).await
+    }
+
+    async fn create_imported_transaction(
+        &mut self,
+        source: &str,
+        external_id: &str,
+        new: NewTransaction,
+    ) -> Result<Option<LedgerTransaction>, StoreError> {
+        create_imported_on(&mut self.tx, source, external_id, new).await
+    }
+
+    async fn commit(self: Box<Self>) -> Result<(), StoreError> {
+        let session = *self;
+        session.tx.commit().await.map_err(map_db)
+    }
+}
+
+#[async_trait]
+impl ImportStore for SqliteStore {
+    async fn begin_import(&self) -> Result<Box<dyn ImportSession>, StoreError> {
+        // One BEGIN IMMEDIATE for the whole import. Taking the write lock
+        // up front keeps the account snapshot stable for the loop:
+        // concurrent writers queue on busy_timeout instead of changing
+        // accounts underneath a running sync, and dropping the session
+        // without committing rolls the whole import back. It must be a
+        // pooled connection (not a fresh one) so `sqlite::memory:` — one
+        // connection per pool — sees the same database.
+        let tx = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_db)?;
+        Ok(Box::new(SqliteImportSession { tx }))
+    }
+}
