@@ -127,12 +127,13 @@ jobs:
         with:
           tool: cargo-llvm-cov
 
-      # tokei + rust-code-analysis are what mido's size/analysis gates measure
-      # with (exit 127 INCOMPLETE without on the runner). install-action has
-      # no prebuilt for them (its binstall fallback fails to resolve), so
-      # build from source.
+      # tokei + rust-code-analysis-cli are what mido's size/analysis gates
+      # measure with (exit 127 INCOMPLETE without on the runner).
+      # install-action has no prebuilt for them (its binstall fallback fails
+      # to resolve), so build from source. Note the -cli crate: the
+      # rust-code-analysis crate itself ships no binary.
       - name: Install tokei and rust-code-analysis
-        run: cargo install --locked tokei rust-code-analysis
+        run: cargo install --locked tokei rust-code-analysis-cli
 
       - name: Install mido
         env:
