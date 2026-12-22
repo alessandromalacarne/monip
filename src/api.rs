@@ -14,6 +14,7 @@ use crate::account::AccountStore;
 use crate::category::CategoryStore;
 use crate::dashboard::{DashboardState, router as dashboard_router};
 use crate::error::AppError;
+#[cfg(feature = "pluggy")]
 use crate::sync::{PluggySync, router as sync_router};
 use crate::transaction::TransactionStore;
 use crate::{account, category, transaction};
@@ -25,6 +26,7 @@ pub struct AppState {
     transactions: Arc<dyn TransactionStore>,
     token: Arc<String>,
     web_dir: String,
+    #[cfg(feature = "pluggy")]
     pluggy_sync: Option<Arc<PluggySync>>,
 }
 
@@ -41,6 +43,7 @@ impl AppState {
             transactions,
             token: Arc::new(token),
             web_dir: "web/dist".to_string(),
+            #[cfg(feature = "pluggy")]
             pluggy_sync: None,
         }
     }
@@ -50,6 +53,7 @@ impl AppState {
         self
     }
 
+    #[cfg(feature = "pluggy")]
     pub fn with_pluggy_sync(mut self, pluggy_sync: Option<Arc<PluggySync>>) -> Self {
         self.pluggy_sync = pluggy_sync;
         self
@@ -75,7 +79,8 @@ where
 
 pub fn router(state: AppState) -> Router {
     let web_dir = state.web_dir.clone();
-    let api_routes = Router::new()
+    #[allow(unused_mut)] // only mutated when the pluggy feature merges its routes below
+    let mut api_routes = Router::new()
         .merge(account::router(state.accounts.clone()))
         .merge(category::router(state.categories.clone()))
         .merge(transaction::router(state.transactions.clone()))
@@ -84,7 +89,12 @@ pub fn router(state: AppState) -> Router {
             categories: state.categories.clone(),
             transactions: state.transactions.clone(),
         }))
-        .merge(sync_router(state.pluggy_sync.clone()))
+        .route("/features", get(features));
+    #[cfg(feature = "pluggy")]
+    {
+        api_routes = api_routes.merge(sync_router(state.pluggy_sync.clone()));
+    }
+    let api_routes = api_routes
         // Unknown /api/* paths get a JSON 404 here instead of falling
         // through to the SPA shell below (issue #8). The fallback is not
         // wrapped by the auth layer added next: unknown paths have no
@@ -125,6 +135,10 @@ async fn require_auth(
 
 async fn api_not_found() -> Result<(), AppError> {
     Err(AppError::not_found("route not found"))
+}
+
+async fn features() -> Json<serde_json::Value> {
+    Json(serde_json::json!({ "pluggy": cfg!(feature = "pluggy") }))
 }
 
 async fn health() -> Json<serde_json::Value> {

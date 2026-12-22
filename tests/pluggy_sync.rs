@@ -177,6 +177,14 @@ async fn pluggy_accounts_endpoint_lists_item_accounts() {
 }
 
 #[tokio::test]
+async fn features_endpoint_reports_pluggy_compiled_in() {
+    let api = Api::new(Some(fake_pluggy())).await;
+    let (status, body) = api.send(Method::GET, "/api/features", None).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body.unwrap()["pluggy"], true);
+}
+
+#[tokio::test]
 async fn pluggy_endpoints_require_client_credentials() {
     let api = Api::new(Some(fake_pluggy())).await;
     let wallet_id = api.wallet().await;

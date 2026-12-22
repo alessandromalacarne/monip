@@ -4,8 +4,10 @@ pub mod category;
 pub mod config;
 pub mod dashboard;
 pub mod error;
+#[cfg(feature = "pluggy")]
 pub mod pluggy;
 pub mod sqlite;
+#[cfg(feature = "pluggy")]
 pub mod sync;
 pub mod transaction;
 pub mod validation;
