@@ -40,7 +40,15 @@ async fn serve(app: Router) -> String {
 }
 
 fn test_client(base_url: String) -> HttpPluggyClient {
-    HttpPluggyClient::new(base_url, "cid".to_string(), "s3cr3t".to_string()).unwrap()
+    HttpPluggyClient::new(base_url).unwrap()
+}
+
+fn creds() -> PluggyCredentials {
+    PluggyCredentials {
+        client_id: "cid".to_string(),
+        client_secret: "s3cr3t".to_string(),
+        item_id: "item-1".to_string(),
+    }
 }
 
 async fn accounts(
@@ -116,13 +124,13 @@ async fn client_authenticates_caches_key_and_follows_cursor() {
         .with_state(state.clone());
     let client = test_client(serve(app).await);
 
-    let accounts = client.accounts("item-1").await.unwrap();
+    let accounts = client.accounts(&creds()).await.unwrap();
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].account_type, "BANK");
     assert_eq!(accounts[0].currency_code.as_deref(), Some("BRL"));
 
     let txs = client
-        .transactions("acc-1", "2026-01-01", "2026-01-31")
+        .transactions(&creds(), "acc-1", "2026-01-01", "2026-01-31")
         .await
         .unwrap();
     assert_eq!(txs.len(), 2);
@@ -166,7 +174,7 @@ async fn client_surfaces_status_and_code_description_without_body() {
     let client = test_client(serve(app).await);
 
     let err = client
-        .transactions("acc-1", "2026-01-01", "2026-01-31")
+        .transactions(&creds(), "acc-1", "2026-01-01", "2026-01-31")
         .await
         .expect_err("500 from Pluggy must surface as an error");
     let message = err.to_string();
@@ -227,7 +235,7 @@ async fn expired_key_is_refreshed_and_request_retried_once() {
     let client = test_client(serve(app).await);
 
     let txs = client
-        .transactions("acc-1", "2026-01-01", "2026-01-31")
+        .transactions(&creds(), "acc-1", "2026-01-01", "2026-01-31")
         .await
         .expect("401 with the cached key must refresh and retry");
     assert_eq!(txs.len(), 1);
@@ -253,7 +261,7 @@ async fn persistent_401_is_not_retried_forever() {
     let client = test_client(serve(app).await);
 
     let err = client
-        .accounts("item-1")
+        .accounts(&creds())
         .await
         .expect_err("persistent 401 must surface as an error");
     let message = err.to_string();
@@ -284,7 +292,7 @@ async fn transactions_query_values_are_url_encoded() {
     let client = test_client(serve(app).await);
 
     let txs = client
-        .transactions("acc&1", "2026-01-01", "2026-01-31")
+        .transactions(&creds(), "acc&1", "2026-01-01", "2026-01-31")
         .await
         .expect("query values must be encoded, not interpolated");
     assert!(txs.is_empty());
@@ -379,7 +387,7 @@ async fn accounts_paginates_until_last_page() {
         .with_state(state);
     let client = test_client(serve(app).await);
 
-    let accounts = client.accounts("item-1").await.unwrap();
+    let accounts = client.accounts(&creds()).await.unwrap();
     let ids: Vec<&str> = accounts.iter().map(|a| a.id.as_str()).collect();
     assert_eq!(ids, vec!["acc-1", "acc-2", "acc-3"]);
 }
@@ -395,7 +403,7 @@ async fn accounts_stops_on_empty_page() {
         .with_state(state);
     let client = test_client(serve(app).await);
 
-    let accounts = client.accounts("item-1").await.unwrap();
+    let accounts = client.accounts(&creds()).await.unwrap();
     assert_eq!(accounts.len(), 1);
     assert_eq!(accounts[0].id, "acc-1");
 }
@@ -412,7 +420,7 @@ async fn accounts_pagination_limit_errors() {
     let client = test_client(serve(app).await);
 
     let err = client
-        .accounts("item-1")
+        .accounts(&creds())
         .await
         .expect_err("never-ending pagination must hit the safety limit");
     assert!(

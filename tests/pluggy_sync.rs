@@ -1,7 +1,9 @@
+#![cfg(feature = "pluggy")]
+
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::pluggy::{Api, CARD_ACCOUNT, MP_ACCOUNT, fake_pluggy, tx};
+use common::pluggy::{Api, CARD_ACCOUNT, MP_ACCOUNT, credentials_json, fake_pluggy, tx};
 use monip::account::AccountStore;
 use monip::pluggy::Merchant;
 use monip::sqlite::SqliteStore;
@@ -111,6 +113,7 @@ async fn sync_defaults_to_a_90_day_window() {
             Method::POST,
             "/api/pluggy/sync",
             Some(json!({
+                "credentials": credentials_json(),
                 "wallet_account_id": wallet_id,
                 "pluggy_account_id": MP_ACCOUNT,
             })),
@@ -145,6 +148,7 @@ async fn sync_rejects_credit_accounts_unknown_wallets_and_bad_windows() {
             Method::POST,
             "/api/pluggy/sync",
             Some(json!({
+                "credentials": credentials_json(),
                 "wallet_account_id": wallet_id,
                 "pluggy_account_id": MP_ACCOUNT,
                 "date_from": "2026-02-01",
@@ -158,12 +162,55 @@ async fn sync_rejects_credit_accounts_unknown_wallets_and_bad_windows() {
 #[tokio::test]
 async fn pluggy_accounts_endpoint_lists_item_accounts() {
     let api = Api::new(Some(fake_pluggy())).await;
-    let (status, body) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
     assert_eq!(body.as_array().unwrap().len(), 2);
     assert_eq!(body[0]["id"], MP_ACCOUNT);
     assert_eq!(body[0]["type"], "BANK");
+}
+
+#[tokio::test]
+async fn pluggy_endpoints_require_client_credentials() {
+    let api = Api::new(Some(fake_pluggy())).await;
+    let wallet_id = api.wallet().await;
+
+    // Sync without credentials in the body is rejected before any import.
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/sync",
+            Some(json!({
+                "wallet_account_id": wallet_id,
+                "pluggy_account_id": MP_ACCOUNT,
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+
+    // Accounts without credentials is rejected too.
+    let (status, _) = api
+        .send(Method::POST, "/api/pluggy/accounts", Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Empty credential fields are rejected, not forwarded upstream.
+    let (status, _) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({
+                "credentials": { "client_id": " ", "client_secret": "s", "item_id": "i" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]
@@ -174,7 +221,13 @@ async fn pluggy_endpoints_require_configuration() {
     let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
 
-    let (status, _) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
+    let (status, _) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -239,7 +292,13 @@ async fn pluggy_upstream_errors_return_500_without_leaking_details() {
     let mut fake = fake_pluggy();
     fake.accounts_error = true;
     let api = Api::new(Some(fake)).await;
-    let (status, _) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
+    let (status, _) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
 }
 
@@ -253,6 +312,7 @@ async fn sync_rejects_unknown_payload_fields() {
             Method::POST,
             "/api/pluggy/sync",
             Some(json!({
+                "credentials": credentials_json(),
                 "wallet_account_id": wallet_id,
                 "pluggy_account_id": MP_ACCOUNT,
                 "date_from": "2026-01-01",

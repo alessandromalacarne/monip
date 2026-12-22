@@ -1,28 +1,34 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::routing::{get, post};
+use axum::routing::post;
 use axum::{Json, Router};
 use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
 
-use super::mapping::today_in_brazil;
 use super::{DEFAULT_WINDOW_DAYS, PluggySync, SyncError, SyncReport};
 use crate::api::ApiJson;
 use crate::error::AppError;
-use crate::pluggy::PluggyAccount;
+use crate::pluggy::{PluggyAccount, PluggyCredentials};
 use crate::validation::validate_date;
 
 pub fn router(sync: Option<Arc<PluggySync>>) -> Router {
     Router::new()
-        .route("/pluggy/accounts", get(list_accounts))
+        .route("/pluggy/accounts", post(list_accounts))
         .route("/pluggy/sync", post(sync_transactions))
         .with_state(sync)
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct CredentialsPayload {
+    credentials: PluggyCredentials,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct SyncPayload {
+    credentials: PluggyCredentials,
     wallet_account_id: i64,
     pluggy_account_id: String,
     #[serde(default)]
@@ -31,11 +37,21 @@ struct SyncPayload {
     date_to: Option<String>,
 }
 
+fn validated_credentials(credentials: &PluggyCredentials) -> Result<PluggyCredentials, AppError> {
+    credentials.validated().map_err(AppError::validation)
+}
+
 async fn list_accounts(
     State(sync): State<Option<Arc<PluggySync>>>,
+    ApiJson(payload): ApiJson<CredentialsPayload>,
 ) -> Result<Json<Vec<PluggyAccount>>, AppError> {
     let sync = configured(sync)?;
-    Ok(Json(sync.list_accounts().await.map_err(map_sync_error)?))
+    let credentials = validated_credentials(&payload.credentials)?;
+    Ok(Json(
+        sync.list_accounts(&credentials)
+            .await
+            .map_err(map_sync_error)?,
+    ))
 }
 
 async fn sync_transactions(
@@ -43,6 +59,7 @@ async fn sync_transactions(
     ApiJson(payload): ApiJson<SyncPayload>,
 ) -> Result<Json<SyncReport>, AppError> {
     let sync = configured(sync)?;
+    let credentials = validated_credentials(&payload.credentials)?;
     let pluggy_account_id = payload.pluggy_account_id.trim().to_string();
     if pluggy_account_id.is_empty() {
         return Err(AppError::validation("pluggy_account_id must not be empty"));
@@ -50,7 +67,7 @@ async fn sync_transactions(
 
     let date_to = match &payload.date_to {
         Some(value) => validate_date(value).map_err(AppError::validation)?,
-        None => today_in_brazil(),
+        None => super::mapping::today_in_brazil(),
     };
     let date_from = match &payload.date_from {
         Some(value) => validate_date(value).map_err(AppError::validation)?,
@@ -72,6 +89,7 @@ async fn sync_transactions(
 
     let report = sync
         .sync(
+            &credentials,
             payload.wallet_account_id,
             &pluggy_account_id,
             &date_from,

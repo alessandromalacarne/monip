@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::{Account, AccountKind, AccountStore};
 use crate::error::StoreError;
-use crate::pluggy::{PluggyAccount, PluggyApi, PluggyError, PluggyTransaction};
+use crate::pluggy::{PluggyAccount, PluggyApi, PluggyCredentials, PluggyError, PluggyTransaction};
 use crate::transaction::{NewLeg, NewTransaction, TransactionStore};
 
 mod http;
@@ -61,13 +61,14 @@ enum ExternalLookup {
     Collision(NameCollision),
 }
 
-/// Synchronizes transactions from one Pluggy item into the ledger.
+/// Synchronizes transactions from a Pluggy item into the ledger.
 ///
-/// The Pluggy account is chosen per call and mapped to a Monip wallet by the
-/// caller (`wallet_account_id`); there is no persisted account mapping yet.
+/// Credentials and the Pluggy account are chosen per call: the item comes
+/// from the caller's `PluggyCredentials`, and the account is mapped to a
+/// Monip wallet by the caller (`wallet_account_id`); there is no persisted
+/// account mapping yet.
 pub struct PluggySync {
     client: Arc<dyn PluggyApi>,
-    item_id: String,
     accounts: Arc<dyn AccountStore>,
     transactions: Arc<dyn TransactionStore>,
 }
@@ -75,35 +76,38 @@ pub struct PluggySync {
 impl PluggySync {
     pub fn new(
         client: Arc<dyn PluggyApi>,
-        item_id: String,
         accounts: Arc<dyn AccountStore>,
         transactions: Arc<dyn TransactionStore>,
     ) -> Self {
         Self {
             client,
-            item_id,
             accounts,
             transactions,
         }
     }
 
-    pub async fn list_accounts(&self) -> Result<Vec<PluggyAccount>, SyncError> {
-        Ok(self.client.accounts(&self.item_id).await?)
+    pub async fn list_accounts(
+        &self,
+        credentials: &PluggyCredentials,
+    ) -> Result<Vec<PluggyAccount>, SyncError> {
+        Ok(self.client.accounts(credentials).await?)
     }
 
     pub async fn sync(
         &self,
+        credentials: &PluggyCredentials,
         wallet_account_id: i64,
         pluggy_account_id: &str,
         date_from: &str,
         date_to: &str,
     ) -> Result<SyncReport, SyncError> {
         self.wallet_account(wallet_account_id).await?;
-        self.pluggy_bank_account(pluggy_account_id).await?;
+        self.pluggy_bank_account(credentials, pluggy_account_id)
+            .await?;
 
         let fetched = self
             .client
-            .transactions(pluggy_account_id, date_from, date_to)
+            .transactions(credentials, pluggy_account_id, date_from, date_to)
             .await?;
 
         let mut report = SyncReport::default();
@@ -131,11 +135,12 @@ impl PluggySync {
 
     async fn pluggy_bank_account(
         &self,
+        credentials: &PluggyCredentials,
         pluggy_account_id: &str,
     ) -> Result<PluggyAccount, SyncError> {
         let pluggy_account = self
             .client
-            .accounts(&self.item_id)
+            .accounts(credentials)
             .await?
             .into_iter()
             .find(|account| account.id == pluggy_account_id)
