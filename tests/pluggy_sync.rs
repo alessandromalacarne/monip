@@ -311,6 +311,24 @@ async fn pluggy_upstream_errors_return_500_without_leaking_details() {
 }
 
 #[tokio::test]
+async fn pluggy_rejected_credentials_return_422_with_reason() {
+    let mut fake = fake_pluggy();
+    fake.credentials_rejected = true;
+    let api = Api::new(Some(fake)).await;
+
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    let message = body.unwrap()["error"].as_str().unwrap().to_string();
+    assert!(message.contains("rejected the credentials"), "{message}");
+}
+
+#[tokio::test]
 async fn sync_rejects_unknown_payload_fields() {
     let api = Api::new(Some(fake_pluggy())).await;
     let wallet_id = api.wallet().await;

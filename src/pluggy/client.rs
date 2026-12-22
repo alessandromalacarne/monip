@@ -86,6 +86,9 @@ impl HttpPluggyClient {
             .send()
             .await
             .map_err(|err| PluggyError::Upstream(format!("POST /auth failed: {err}")))?;
+        if matches!(response.status().as_u16(), 401 | 403) {
+            return Err(PluggyError::CredentialsRejected);
+        }
         let parsed: AuthResponse = decode(response, "POST /auth").await?;
         let expires_at = Instant::now() + API_KEY_TTL;
         *cached = Some(CachedApiKey {

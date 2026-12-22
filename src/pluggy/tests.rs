@@ -183,6 +183,31 @@ async fn client_surfaces_status_and_code_description_without_body() {
     assert!(!message.contains("do-not-leak"), "{message}");
 }
 
+async fn auth_rejecting() -> (StatusCode, Json<serde_json::Value>) {
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({ "codeDescription": "invalid credentials" })),
+    )
+}
+
+#[tokio::test]
+async fn auth_rejection_surfaces_as_credentials_rejected() {
+    let app = Router::new()
+        .route("/auth", post(auth_rejecting))
+        .route("/accounts", get(accounts));
+    let client = test_client(serve(app).await);
+
+    let err = client
+        .accounts(&creds())
+        .await
+        .expect_err("401 from /auth must surface as credentials rejected");
+    assert!(matches!(err, PluggyError::CredentialsRejected), "{err:?}");
+    assert!(
+        err.to_string().contains("rejected the credentials"),
+        "{err}"
+    );
+}
+
 struct RotatingState {
     auth_calls: AtomicUsize,
 }
