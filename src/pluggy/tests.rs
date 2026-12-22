@@ -151,6 +151,88 @@ async fn client_authenticates_caches_key_and_follows_cursor() {
     assert_eq!(state.auth_calls.load(Ordering::SeqCst), 1);
 }
 
+struct AlternatingState {
+    auth_calls: AtomicUsize,
+    seen_keys: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+async fn auth_per_client(
+    State(state): State<Arc<AlternatingState>>,
+    Json(body): Json<serde_json::Value>,
+) -> Json<serde_json::Value> {
+    state.auth_calls.fetch_add(1, Ordering::SeqCst);
+    Json(serde_json::json!({
+        "apiKey": format!("key-for-{}", body["clientId"].as_str().unwrap())
+    }))
+}
+
+async fn accounts_recording_key(
+    headers: HeaderMap,
+    State(state): State<Arc<AlternatingState>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    assert!(query.contains_key("itemId"));
+    let key = headers
+        .get("x-api-key")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    state.seen_keys.lock().unwrap().push(key);
+    Json(serde_json::json!({
+        "page": 1,
+        "total": 1,
+        "totalPages": 1,
+        "results": [{
+            "id": "acc-1",
+            "type": "BANK",
+            "subtype": "CHECKING_ACCOUNT",
+            "name": "Conta",
+            "currencyCode": "BRL"
+        }]
+    }))
+}
+
+fn creds_for(client_id: &str, client_secret: &str, item_id: &str) -> PluggyCredentials {
+    PluggyCredentials {
+        client_id: client_id.to_string(),
+        client_secret: client_secret.to_string(),
+        item_id: item_id.to_string(),
+    }
+}
+
+#[tokio::test]
+async fn alternating_credentials_evict_cached_api_key() {
+    let state = Arc::new(AlternatingState {
+        auth_calls: AtomicUsize::new(0),
+        seen_keys: Arc::new(std::sync::Mutex::new(Vec::new())),
+    });
+    let app = Router::new()
+        .route("/auth", post(auth_per_client))
+        .route("/accounts", get(accounts_recording_key))
+        .with_state(state.clone());
+    let client = test_client(serve(app).await);
+
+    let creds_a = creds_for("cid-a", "secret-a", "item-a");
+    let creds_b = creds_for("cid-b", "secret-b", "item-b");
+
+    client.accounts(&creds_a).await.unwrap();
+    client.accounts(&creds_a).await.unwrap();
+    client.accounts(&creds_b).await.unwrap();
+    client.accounts(&creds_a).await.unwrap();
+
+    // Same credentials reuse the cached key; each switch re-authenticates.
+    assert_eq!(state.auth_calls.load(Ordering::SeqCst), 3);
+    assert_eq!(
+        state.seen_keys.lock().unwrap().as_slice(),
+        [
+            "key-for-cid-a",
+            "key-for-cid-a",
+            "key-for-cid-b",
+            "key-for-cid-a"
+        ]
+    );
+}
+
 async fn transactions_error(headers: HeaderMap) -> (StatusCode, Json<serde_json::Value>) {
     require_key(&headers);
     (
