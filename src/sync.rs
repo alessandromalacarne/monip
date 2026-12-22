@@ -6,7 +6,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Duration, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
 
-use crate::account::{AccountKind, AccountStore};
+use crate::account::{Account, AccountKind, AccountStore};
 use crate::api::ApiJson;
 use crate::error::{AppError, StoreError};
 use crate::pluggy::{PluggyAccount, PluggyApi, PluggyError, PluggyTransaction};
@@ -32,13 +32,30 @@ impl From<PluggyError> for SyncError {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SyncReport {
     pub created: usize,
     pub duplicates: usize,
     pub skipped_pending: usize,
     pub skipped_no_counterparty: usize,
     pub skipped_unsupported: usize,
+    pub skipped_name_collision: usize,
+    pub name_collisions: Vec<NameCollision>,
+}
+
+/// A counterparty name that is already used by a non-external account.
+/// Such rows are skipped (and counted in `skipped_name_collision`) so
+/// the sync can report exactly which existing account blocked them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NameCollision {
+    pub name: String,
+    pub account_id: i64,
+    pub kind: String,
+}
+
+enum ExternalLookup {
+    External(i64),
+    Collision(NameCollision),
 }
 
 /// Synchronizes transactions from one Pluggy item into the ledger.
@@ -137,7 +154,20 @@ impl PluggySync {
                 continue;
             };
 
-            let external_account_id = self.find_or_create_external(&counterparty).await?;
+            let external_account_id = match self.find_or_create_external(&counterparty).await? {
+                ExternalLookup::External(id) => id,
+                ExternalLookup::Collision(collision) => {
+                    report.skipped_name_collision += 1;
+                    if !report
+                        .name_collisions
+                        .iter()
+                        .any(|existing| existing.account_id == collision.account_id)
+                    {
+                        report.name_collisions.push(collision);
+                    }
+                    continue;
+                }
+            };
             let external_id = external_id(tx);
             let new = NewTransaction {
                 date,
@@ -166,30 +196,44 @@ impl PluggySync {
         Ok(report)
     }
 
-    async fn find_or_create_external(&self, name: &str) -> Result<i64, SyncError> {
-        if let Some(account) = self.find_external(name).await? {
-            return Ok(account);
+    async fn find_or_create_external(&self, name: &str) -> Result<ExternalLookup, SyncError> {
+        if let Some(account) = self.find_by_name(name).await? {
+            return Ok(lookup_for(account));
         }
         match self
             .accounts
             .create_account(name, AccountKind::External)
             .await
         {
-            Ok(account) => Ok(account.id),
-            // Lost a race with a concurrent sync creating the same name.
-            Err(StoreError::Conflict(_)) => self.find_external(name).await?.ok_or_else(|| {
-                StoreError::Conflict(format!("account name {name} already exists")).into()
-            }),
+            Ok(account) => Ok(ExternalLookup::External(account.id)),
+            // Lost a race with a concurrent writer creating the same name:
+            // reuse it if it is external, otherwise report the collision.
+            Err(StoreError::Conflict(_)) => match self.find_by_name(name).await? {
+                Some(account) => Ok(lookup_for(account)),
+                None => Err(StoreError::Conflict(format!(
+                    "account name {name} already exists"
+                ))
+                .into()),
+            },
             Err(err) => Err(err.into()),
         }
     }
 
-    async fn find_external(&self, name: &str) -> Result<Option<i64>, SyncError> {
+    async fn find_by_name(&self, name: &str) -> Result<Option<Account>, SyncError> {
         let accounts = self.accounts.list_accounts().await?;
-        Ok(accounts
-            .into_iter()
-            .find(|account| account.kind == AccountKind::External && account.name == name)
-            .map(|account| account.id))
+        Ok(accounts.into_iter().find(|account| account.name == name))
+    }
+}
+
+fn lookup_for(account: Account) -> ExternalLookup {
+    if account.kind == AccountKind::External {
+        ExternalLookup::External(account.id)
+    } else {
+        ExternalLookup::Collision(NameCollision {
+            name: account.name.clone(),
+            account_id: account.id,
+            kind: account.kind.as_str().to_string(),
+        })
     }
 }
 

@@ -134,14 +134,19 @@ POST /api/pluggy/sync {
   "date_to":   "2026-03-31"        — optional; default: today
 }
 → { "created": n, "duplicates": n, "skipped_pending": n,
-    "skipped_no_counterparty": n, "skipped_unsupported": n }
+    "skipped_no_counterparty": n, "skipped_unsupported": n,
+    "skipped_name_collision": n,
+    "name_collisions": [{ "name": "...", "account_id": 1, "kind": "wallet" }] }
 ```
 
 Only `POSTED` transactions of `BANK` accounts are imported. Each becomes a
 transaction with a wallet leg (signed amount) and an opposite external leg
 on an external account named after the counterparty (Pluggy `paymentData`
 payer/receiver, or merchant). Rows without a counterparty name are skipped
-and counted, not imported. Credit-card accounts are listed by
+and counted, not imported. A counterparty name that an existing wallet or
+equity account already uses is likewise skipped and counted, and listed
+in `name_collisions` with that account's id and kind so the collision can
+be resolved; the sync continues with the remaining rows. Credit-card accounts are listed by
 `/api/pluggy/accounts` but rejected by sync. Re-running a sync over the
 same window is safe: duplicates are detected by Pluggy's `providerId`
 (Open Finance) or transaction id and counted, not re-created. Categories
