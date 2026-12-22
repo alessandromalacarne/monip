@@ -6,6 +6,9 @@ import type {
   CategoryPayload,
   Dashboard,
   NewTransaction,
+  PluggyAccount,
+  SyncPayload,
+  SyncReport,
   Transaction
 } from './types';
 
@@ -108,5 +111,14 @@ export const api = {
     if (to) params.set('to', to);
     const query = params.toString();
     return request<Dashboard>(`/api/dashboard${query ? `?${query}` : ''}`);
+  },
+  listPluggyAccounts(): Promise<PluggyAccount[]> {
+    return request<PluggyAccount[]>('/api/pluggy/accounts');
+  },
+  syncPluggy(payload: SyncPayload): Promise<SyncReport> {
+    return request<SyncReport>('/api/pluggy/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
   }
 };
