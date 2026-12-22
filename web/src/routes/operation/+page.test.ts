@@ -1,12 +1,18 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import Page from './+page.svelte';
 import { api, ApiError } from '../../lib/api';
 
 const navigation = vi.hoisted(() => ({
   goto: vi.fn(async (_path: string) => {}),
-  invalidateAll: vi.fn(async () => {})
+  invalidateAll: vi.fn(async () => {}),
 }));
 
 vi.mock('$app/navigation', () => navigation);
@@ -23,17 +29,21 @@ vi.mock('../../lib/api', () => ({
   api: {
     listAccounts: vi.fn(),
     listCategories: vi.fn(),
-    createTransaction: vi.fn()
-  }
+    createTransaction: vi.fn(),
+  },
 }));
 
 const listAccounts = api.listAccounts as unknown as ReturnType<typeof vi.fn>;
-const listCategories = api.listCategories as unknown as ReturnType<typeof vi.fn>;
-const createTransaction = api.createTransaction as unknown as ReturnType<typeof vi.fn>;
+const listCategories = api.listCategories as unknown as ReturnType<
+  typeof vi.fn
+>;
+const createTransaction = api.createTransaction as unknown as ReturnType<
+  typeof vi.fn
+>;
 
 const twoAccounts = [
   { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' }
+  { id: 2, name: 'Padaria', kind: 'external' },
 ];
 
 beforeEach(() => {
@@ -81,7 +91,9 @@ describe('operation +page', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await fireEvent.click(screen.getByRole('button', { name: /Wallet/ }));
     await fireEvent.click(screen.getByRole('button', { name: /Padaria/ }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Confirm operation' }));
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Confirm operation' }),
+    );
 
     await waitFor(() => {
       expect(createTransaction).toHaveBeenCalledTimes(1);
@@ -89,7 +101,7 @@ describe('operation +page', () => {
     const payload = createTransaction.mock.calls[0]![0];
     expect(payload.legs).toEqual([
       { account_id: 1, amount_cents: -1250 },
-      { account_id: 2, amount_cents: 1250 }
+      { account_id: 2, amount_cents: 1250 },
     ]);
     expect(screen.getByRole('heading', { name: 'Approved' })).toBeTruthy();
   });
@@ -104,7 +116,9 @@ describe('operation +page', () => {
     await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     await fireEvent.click(screen.getByRole('button', { name: /Wallet/ }));
     await fireEvent.click(screen.getByRole('button', { name: /Padaria/ }));
-    await fireEvent.click(screen.getByRole('button', { name: 'Confirm operation' }));
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Confirm operation' }),
+    );
 
     await waitFor(() => {
       expect(navigation.goto).toHaveBeenCalledWith('/login');

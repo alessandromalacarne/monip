@@ -787,9 +787,7 @@ async fn unknown_api_route_returns_json_404_not_spa_shell() {
 
     // Unknown paths need no auth decision: there is no route to protect,
     // and the fallback is not wrapped by the auth layer.
-    let (status, body) = api
-        .send(Method::GET, "/api/unknown", None, None)
-        .await;
+    let (status, body) = api.send(Method::GET, "/api/unknown", None, None).await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     assert!(body.unwrap()["error"].is_string());
 

@@ -70,7 +70,8 @@
     } catch (err) {
       submitting = false;
       if (!(await handleUnauthorized(err))) {
-        actionError = err instanceof Error ? err.message : 'Could not save account';
+        actionError =
+          err instanceof Error ? err.message : 'Could not save account';
       }
       return;
     }
@@ -86,7 +87,8 @@
     } catch (err) {
       confirmDeleteId = null;
       if (!(await handleUnauthorized(err))) {
-        actionError = err instanceof Error ? err.message : 'Could not delete account';
+        actionError =
+          err instanceof Error ? err.message : 'Could not delete account';
       }
       return;
     }
@@ -125,7 +127,9 @@
       {editingId !== null ? 'Save account' : 'Add account'}
     </button>
     {#if editingId !== null}
-      <button type="button" onclick={resetForm} disabled={submitting}>Cancel</button>
+      <button type="button" onclick={resetForm} disabled={submitting}>
+        Cancel
+      </button>
     {/if}
   </form>
 
@@ -146,7 +150,9 @@
             <td>{account.name}</td>
             <td>{account.kind}</td>
             <td>
-              <button type="button" onclick={() => startEdit(account)}>Edit</button>
+              <button type="button" onclick={() => startEdit(account)}>
+                Edit
+              </button>
               {#if confirmDeleteId === account.id}
                 <button
                   type="button"
@@ -155,9 +161,14 @@
                 >
                   Confirm delete
                 </button>
-                <button type="button" onclick={() => (confirmDeleteId = null)}>Cancel</button>
+                <button type="button" onclick={() => (confirmDeleteId = null)}>
+                  Cancel
+                </button>
               {:else}
-                <button type="button" onclick={() => (confirmDeleteId = account.id)}>
+                <button
+                  type="button"
+                  onclick={() => (confirmDeleteId = account.id)}
+                >
                   Delete
                 </button>
               {/if}

@@ -71,6 +71,27 @@ optional, and Confirm operation creates the same transfer. Accounts and categori
 their own pages; deleting an account used by a transaction is refused,
 and deleting a category clears it from transactions.
 
+## Checks
+
+CI (`.github/workflows/ci.yml`) runs on pushes to `master` and on pull
+requests: dependency audits (`cargo audit`, gated at high severity and
+above — cargo-audit has no severity flag of its own; and
+`npm audit --omit=dev --audit-level=high` for `web/`) plus the
+[mido](https://github.com/alessandromalacarne/mido) guardrails ladder
+(`.mido.toml`) per target — syntax → size → analysis → tests → coverage.
+The mutation gate is waived in `.mido.toml`; reports land in `.mido/`
+(gitignored) and are uploaded as CI artifacts.
+
+Run the ladders locally:
+
+```bash
+nix develop  # cargo/rustfmt/clippy plus tokei, rust-code-analysis, cargo-llvm-cov, cargo-audit
+mido --lang rust -p workspace --gate syntax --gate size --gate analysis --gate tests --gate coverage
+
+npm --prefix web ci
+mido --lang typescript -p web --gate syntax --gate size --gate analysis --gate tests --gate coverage
+```
+
 ## Auth
 
 Every `/api` route requires the token:

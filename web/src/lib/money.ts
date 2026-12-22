@@ -1,11 +1,11 @@
 const formatter = new Intl.NumberFormat('pt-BR', {
   style: 'currency',
-  currency: 'BRL'
+  currency: 'BRL',
 });
 
 const decimalFormatter = new Intl.NumberFormat('pt-BR', {
   minimumFractionDigits: 2,
-  maximumFractionDigits: 2
+  maximumFractionDigits: 2,
 });
 
 /** Format integer cents as BRL, e.g. 123456 -> "R$ 1.234,56". */
@@ -58,7 +58,11 @@ export function parseToCents(value: string): number | null {
       intDigits = rest.replace(/\./g, '');
     } else {
       const parts = rest.split('.');
-      if (parts.length !== 2 || !/^\d+$/.test(parts[0]) || !/^\d{1,2}$/.test(parts[1])) {
+      if (
+        parts.length !== 2 ||
+        !/^\d+$/.test(parts[0]) ||
+        !/^\d{1,2}$/.test(parts[1])
+      ) {
         return null;
       }
       intDigits = parts[0];

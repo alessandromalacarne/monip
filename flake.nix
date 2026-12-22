@@ -11,7 +11,29 @@
     in {
       devShells = forEachSystem (pkgs: {
         default = pkgs.mkShell {
-          packages = with pkgs; [ cargo rustc rustfmt clippy nodejs ];
+          # tokei / rust-code-analysis / cargo-llvm-cov / cargo-audit are the tools
+          # the mido ladder measures and audits with; cargo-mutants is there for
+          # when the (currently waived) mutation gate is re-enabled.
+          packages = with pkgs; [
+            cargo
+            rustc
+            rustfmt
+            clippy
+            tokei
+            rust-code-analysis
+            cargo-llvm-cov
+            cargo-mutants
+            cargo-audit
+            llvmPackages.llvm
+            nodejs
+          ];
+
+          # cargo-llvm-cov looks for llvm-tools-preview inside the toolchain;
+          # nix ships those tools separately, so point it at them.
+          shellHook = ''
+            export LLVM_COV="${pkgs.llvmPackages.llvm}/bin/llvm-cov"
+            export LLVM_PROFDATA="${pkgs.llvmPackages.llvm}/bin/llvm-profdata"
+          '';
         };
       });
     };

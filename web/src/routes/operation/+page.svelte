@@ -27,7 +27,7 @@
     try {
       [accounts, categories] = await Promise.all([
         api.listAccounts(),
-        api.listCategories()
+        api.listCategories(),
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
@@ -66,8 +66,8 @@
   <p class="error" role="alert">{error}</p>
 {:else if accounts.length < 2}
   <p class="muted">
-    Add at least two accounts on the <a href="/accounts">Accounts page</a> first, then
-    operations can be entered here.
+    Add at least two accounts on the <a href="/accounts">Accounts page</a> first,
+    then operations can be entered here.
   </p>
 {:else}
   <OperationScreen {accounts} {categories} onSubmit={save} />

@@ -40,7 +40,10 @@
 </svelte:head>
 
 <h1>Enter token</h1>
-<p class="muted">Paste the <code>MONIP_TOKEN</code> configured on the server. It is stored only in this browser.</p>
+<p class="muted">
+  Paste the <code>MONIP_TOKEN</code> configured on the server. It is stored only in
+  this browser.
+</p>
 
 <form onsubmit={submit}>
   <label>
