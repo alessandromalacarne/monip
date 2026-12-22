@@ -122,11 +122,10 @@ impl PluggySync {
                 "pluggy account {pluggy_account_id} is not a bank account; credit accounts are not imported"
             )));
         }
-        if let Some(currency) = pluggy_account.currency_code.as_deref()
-            && currency != "BRL"
-        {
+        if pluggy_account.currency_code.as_deref() != Some("BRL") {
             return Err(SyncError::Invalid(format!(
-                "pluggy account {pluggy_account_id} currency {currency} is not supported"
+                "pluggy account {pluggy_account_id} currency {} is not supported",
+                pluggy_account.currency_code.as_deref().unwrap_or("<missing>")
             )));
         }
 
@@ -137,9 +136,18 @@ impl PluggySync {
 
         let mut report = SyncReport::default();
         for tx in &fetched {
-            if tx.status.as_deref() != Some("POSTED") {
-                report.skipped_pending += 1;
-                continue;
+            match tx.status.as_deref() {
+                Some("POSTED") => {}
+                Some("PENDING") => {
+                    report.skipped_pending += 1;
+                    continue;
+                }
+                // Missing or unknown statuses cannot be classified as
+                // pending: they will not necessarily post later.
+                _ => {
+                    report.skipped_unsupported += 1;
+                    continue;
+                }
             }
             let Some(amount_cents) = supported_amount_cents(tx) else {
                 report.skipped_unsupported += 1;
@@ -337,9 +345,7 @@ fn amount_to_cents(amount: f64) -> Option<i64> {
 }
 
 fn supported_amount_cents(tx: &PluggyTransaction) -> Option<i64> {
-    if let Some(currency) = tx.currency_code.as_deref()
-        && currency != "BRL"
-    {
+    if tx.currency_code.as_deref() != Some("BRL") {
         return None;
     }
     amount_to_cents(tx.amount).filter(|cents| *cents != 0)

@@ -163,32 +163,53 @@ impl HttpPluggyClient {
     }
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, PluggyError> {
+        let url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
+            .map_err(|err| PluggyError::Upstream(format!("invalid pluggy url: {err}")))?;
+        self.get_json_url(url, &format!("GET {path}")).await
+    }
+
+    async fn get_json_query<T: serde::de::DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<T, PluggyError> {
+        let mut url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
+            .map_err(|err| PluggyError::Upstream(format!("invalid pluggy url: {err}")))?;
+        url.query_pairs_mut().extend_pairs(query.iter().copied());
+        self.get_json_url(url, &format!("GET {path}")).await
+    }
+
+    async fn get_json_url<T: serde::de::DeserializeOwned>(
+        &self,
+        url: reqwest::Url,
+        operation: &str,
+    ) -> Result<T, PluggyError> {
         let key = self.api_key().await?;
-        let response = self.send_get(path, &key).await?;
+        let response = self.send_get(&url, operation, &key).await?;
         if response.status() == reqwest::StatusCode::UNAUTHORIZED {
             // The cached key was rejected (revoked or expired ahead of its
             // local TTL): drop it, fetch a fresh one, and retry once. A
             // second 401 falls through to decode as a normal error.
             self.invalidate_api_key(&key).await;
             let key = self.api_key().await?;
-            let response = self.send_get(path, &key).await?;
-            return decode(response, &format!("GET {path}")).await;
+            let response = self.send_get(&url, operation, &key).await?;
+            return decode(response, operation).await;
         }
-        decode(response, &format!("GET {path}")).await
+        decode(response, operation).await
     }
 
     async fn send_get(
         &self,
-        path: &str,
+        url: &reqwest::Url,
+        operation: &str,
         key: &str,
     ) -> Result<reqwest::Response, PluggyError> {
-        let url = format!("{}{}", self.base_url, path);
         self.http
-            .get(&url)
+            .get(url.clone())
             .header("X-API-KEY", key)
             .send()
             .await
-            .map_err(|err| PluggyError::Upstream(format!("GET {path} failed: {err}")))
+            .map_err(|err| PluggyError::Upstream(format!("{operation} failed: {err}")))
     }
 
     async fn invalidate_api_key(&self, used_key: &str) {
@@ -229,8 +250,17 @@ impl PluggyApi for HttpPluggyClient {
         let mut accounts = Vec::new();
         let mut page = 1_usize;
         loop {
-            let path = format!("/accounts?itemId={item_id}&page={page}&pageSize=500");
-            let current: AccountsPage = self.get_json(&path).await?;
+            let page_value = page.to_string();
+            let current: AccountsPage = self
+                .get_json_query(
+                    "/accounts",
+                    &[
+                        ("itemId", item_id),
+                        ("page", page_value.as_str()),
+                        ("pageSize", "500"),
+                    ],
+                )
+                .await?;
             let total_pages = current.total_pages.max(1.0) as usize;
             let is_empty = current.results.is_empty();
             accounts.extend(current.results);
@@ -253,11 +283,25 @@ impl PluggyApi for HttpPluggyClient {
         date_to: &str,
     ) -> Result<Vec<PluggyTransaction>, PluggyError> {
         let mut transactions = Vec::new();
-        let mut path = format!(
-            "/v2/transactions?accountId={account_id}&dateFrom={date_from}&dateTo={date_to}"
-        );
+        let mut path = String::new();
+        let mut first = true;
         for _ in 0..MAX_TRANSACTION_PAGES {
-            let current: TransactionsPage = self.get_json(&path).await?;
+            // First page: structured query (values encoded). Later pages:
+            // Pluggy's opaque cursor appended verbatim.
+            let current: TransactionsPage = if first {
+                first = false;
+                self.get_json_query(
+                    "/v2/transactions",
+                    &[
+                        ("accountId", account_id),
+                        ("dateFrom", date_from),
+                        ("dateTo", date_to),
+                    ],
+                )
+                .await?
+            } else {
+                self.get_json(&path).await?
+            };
             transactions.extend(current.results);
             match current.next {
                 None => return Ok(transactions),
@@ -572,5 +616,44 @@ mod tests {
         assert!(message.contains("401"), "{message}");
         // Initial key plus exactly one refresh: the retry is bounded.
         assert_eq!(state.auth_calls.load(Ordering::SeqCst), 2);
+    }
+
+    async fn transactions_query_encoding(
+        headers: HeaderMap,
+        Query(query): Query<HashMap<String, String>>,
+    ) -> Json<serde_json::Value> {
+        require_key(&headers);
+        assert_eq!(query["accountId"], "acc&1");
+        assert_eq!(query["dateFrom"], "2026-01-01");
+        Json(serde_json::json!({ "results": [], "next": null }))
+    }
+
+    #[tokio::test]
+    async fn transactions_query_values_are_url_encoded() {
+        let state = Arc::new(MockState {
+            auth_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth))
+            .route("/v2/transactions", get(transactions_query_encoding))
+            .with_state(state);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let txs = client
+            .transactions("acc&1", "2026-01-01", "2026-01-31")
+            .await
+            .expect("query values must be encoded, not interpolated");
+        assert!(txs.is_empty());
     }
 }
