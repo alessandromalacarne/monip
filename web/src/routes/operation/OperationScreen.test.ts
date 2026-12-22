@@ -65,7 +65,7 @@ async function pressKey(key: string) {
 
 afterEach(() => cleanup());
 
-describe('OperationScreen', () => {
+describe('OperationScreen amount entry', () => {
   it('shows the amount as a full-screen entry field starting at 0,00', () => {
     setup();
     const input = screen.getByRole('textbox', {
@@ -108,6 +108,28 @@ describe('OperationScreen', () => {
     expect(input.value).toBe('1,25');
   });
 
+  it('ignores a typed amount above the maximum but accepts the maximum itself', async () => {
+    setup();
+    await typeAmount('999999999999'); // 12 digits, above MAX_DIGIT_ENTRY_CENTS
+    const input = screen.getByRole('textbox', {
+      name: 'Amount',
+    }) as HTMLInputElement;
+    expect(input.value).toBe('0,00');
+    expect(
+      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(true);
+
+    await typeAmount('99999999999'); // exactly R$ 999.999.999,99 in cents
+    expect(input.value).toBe('999.999.999,99');
+    expect(
+      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
+        .disabled,
+    ).toBe(false);
+  });
+});
+
+describe('OperationScreen step flow', () => {
   it('runs amount -> from -> to -> details and submits two signed legs', async () => {
     const onSubmit = setup();
     await typeAmount('1250');
@@ -166,7 +188,9 @@ describe('OperationScreen', () => {
       { account_id: 2, amount_cents: 500 },
     ]);
   });
+});
 
+describe('OperationScreen save outcomes', () => {
   it('stays on details and shows the error when saving fails', async () => {
     setup(
       vi.fn(async (_tx: NewTransaction) => {
@@ -187,6 +211,90 @@ describe('OperationScreen', () => {
     expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
   });
 
+  it('does not advance to Approved when the save reports it did not save (handled 401)', async () => {
+    // A save that handles a 401 itself (clear token, redirect to login)
+    // resolves without saving; confirm must not treat that as success.
+    const onSubmit = await toDetails(
+      vi.fn(async (_tx: NewTransaction) => false),
+    );
+    await press('Confirm operation');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
+    expect(screen.queryByRole('heading', { name: 'Approved' })).toBeNull();
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('retries the same entry after a save failure and then approves', async () => {
+    let attempts = 0;
+    const onSubmit = await toDetails(
+      vi.fn(async (_tx: NewTransaction): Promise<boolean> => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('server exploded');
+        return true;
+      }),
+    );
+    await press('Confirm operation');
+    await waitFor(() => {
+      expect(screen.getByRole('alert').textContent).toContain(
+        'server exploded',
+      );
+    });
+    expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
+
+    await press('Confirm operation');
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Approved' })).toBeTruthy();
+    });
+    expect(onSubmit).toHaveBeenCalledTimes(2);
+    expect(onSubmit.mock.calls[1]![0]).toEqual(onSubmit.mock.calls[0]![0]);
+  });
+});
+
+describe('OperationScreen details step', () => {
+  it('Enter in the details description field submits', async () => {
+    const onSubmit = await toDetails();
+    const description = screen.getByPlaceholderText(/Padaria/);
+    await fireEvent.keyDown(description, { key: 'Enter' });
+    await waitFor(() => {
+      expect(onSubmit).toHaveBeenCalledTimes(1);
+    });
+    expect(screen.getByRole('heading', { name: 'Approved' })).toBeTruthy();
+  });
+
+  it('submits a custom description, date and category', async () => {
+    const onSubmit = await toDetails(
+      vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
+      [{ id: 7, name: 'Food' }],
+    );
+    await fireEvent.input(screen.getByPlaceholderText(/Padaria/), {
+      target: { value: '  Lunch  ' },
+    });
+    await fireEvent.input(screen.getByLabelText(/Date/), {
+      target: { value: '2026-01-15' },
+    });
+
+    const category = screen.getByRole('combobox') as HTMLSelectElement;
+    // happy-dom's :checked does not match a selected <option>, and Svelte's
+    // select binding looks the value up via querySelector(':checked').
+    // Shim just that query so the binding sees the chosen option.
+    const originalQuerySelector = category.querySelector.bind(category);
+    category.querySelector = ((selector: string) =>
+      selector === ':checked'
+        ? category.options[category.selectedIndex]
+        : originalQuerySelector(selector)) as typeof category.querySelector;
+    category.selectedIndex = 1;
+    category.dispatchEvent(new window.Event('change', { bubbles: true }));
+
+    await press('Confirm operation');
+    expect(onSubmit).toHaveBeenCalledTimes(1);
+    const payload = onSubmit.mock.calls[0]![0];
+    expect(payload.description).toBe('Lunch');
+    expect(payload.date).toBe('2026-01-15');
+    expect(payload.category_id).toBe(7);
+  });
+});
+
+describe('OperationScreen Enter key', () => {
   it('does not submit when Enter is pressed on the focused Back button', async () => {
     const onSubmit = setup();
     await typeAmount('1250');
@@ -233,17 +341,9 @@ describe('OperationScreen', () => {
     await pressKey('Enter');
     expect(screen.getByRole('heading', { name: 'From' })).toBeTruthy();
   });
+});
 
-  it('Enter in the details description field submits', async () => {
-    const onSubmit = await toDetails();
-    const description = screen.getByPlaceholderText(/Padaria/);
-    await fireEvent.keyDown(description, { key: 'Enter' });
-    await waitFor(() => {
-      expect(onSubmit).toHaveBeenCalledTimes(1);
-    });
-    expect(screen.getByRole('heading', { name: 'Approved' })).toBeTruthy();
-  });
-
+describe('OperationScreen Escape key', () => {
   it('Esc outside fields walks back details -> to -> from -> amount and clears at amount', async () => {
     await toDetails();
     await pressKey('Escape');
@@ -277,97 +377,9 @@ describe('OperationScreen', () => {
     await fireEvent.keyDown(description, { key: 'Escape' });
     expect(screen.getByRole('heading', { name: 'To' })).toBeTruthy();
   });
+});
 
-  it('submits a custom description, date and category', async () => {
-    const onSubmit = await toDetails(
-      vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
-      [{ id: 7, name: 'Food' }],
-    );
-    await fireEvent.input(screen.getByPlaceholderText(/Padaria/), {
-      target: { value: '  Lunch  ' },
-    });
-    await fireEvent.input(screen.getByLabelText(/Date/), {
-      target: { value: '2026-01-15' },
-    });
-
-    const category = screen.getByRole('combobox') as HTMLSelectElement;
-    // happy-dom's :checked does not match a selected <option>, and Svelte's
-    // select binding looks the value up via querySelector(':checked').
-    // Shim just that query so the binding sees the chosen option.
-    const originalQuerySelector = category.querySelector.bind(category);
-    category.querySelector = ((selector: string) =>
-      selector === ':checked'
-        ? category.options[category.selectedIndex]
-        : originalQuerySelector(selector)) as typeof category.querySelector;
-    category.selectedIndex = 1;
-    category.dispatchEvent(new window.Event('change', { bubbles: true }));
-
-    await press('Confirm operation');
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    const payload = onSubmit.mock.calls[0]![0];
-    expect(payload.description).toBe('Lunch');
-    expect(payload.date).toBe('2026-01-15');
-    expect(payload.category_id).toBe(7);
-  });
-
-  it('does not advance to Approved when the save reports it did not save (handled 401)', async () => {
-    // A save that handles a 401 itself (clear token, redirect to login)
-    // resolves without saving; confirm must not treat that as success.
-    const onSubmit = await toDetails(
-      vi.fn(async (_tx: NewTransaction) => false),
-    );
-    await press('Confirm operation');
-    expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
-    expect(screen.queryByRole('heading', { name: 'Approved' })).toBeNull();
-    expect(screen.queryByRole('alert')).toBeNull();
-  });
-
-  it('retries the same entry after a save failure and then approves', async () => {
-    let attempts = 0;
-    const onSubmit = await toDetails(
-      vi.fn(async (_tx: NewTransaction): Promise<boolean> => {
-        attempts += 1;
-        if (attempts === 1) throw new Error('server exploded');
-        return true;
-      }),
-    );
-    await press('Confirm operation');
-    await waitFor(() => {
-      expect(screen.getByRole('alert').textContent).toContain(
-        'server exploded',
-      );
-    });
-    expect(screen.getByRole('heading', { name: 'Details' })).toBeTruthy();
-
-    await press('Confirm operation');
-    await waitFor(() => {
-      expect(screen.getByRole('heading', { name: 'Approved' })).toBeTruthy();
-    });
-    expect(onSubmit).toHaveBeenCalledTimes(2);
-    expect(onSubmit.mock.calls[1]![0]).toEqual(onSubmit.mock.calls[0]![0]);
-  });
-
-  it('ignores a typed amount above the maximum but accepts the maximum itself', async () => {
-    setup();
-    await typeAmount('999999999999'); // 12 digits, above MAX_DIGIT_ENTRY_CENTS
-    const input = screen.getByRole('textbox', {
-      name: 'Amount',
-    }) as HTMLInputElement;
-    expect(input.value).toBe('0,00');
-    expect(
-      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(true);
-
-    await typeAmount('99999999999'); // exactly R$ 999.999.999,99 in cents
-    expect(input.value).toBe('999.999.999,99');
-    expect(
-      (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
-        .disabled,
-    ).toBe(false);
-  });
-
+describe('OperationScreen account search', () => {
   it('filters From accounts by a case-insensitive name search (#14)', async () => {
     setup(
       vi.fn(async (_tx: NewTransaction): Promise<boolean> => true),
@@ -424,7 +436,9 @@ describe('OperationScreen', () => {
     await fireEvent.keyDown(search, { key: 'Enter' });
     expect(screen.getByRole('heading', { name: 'From' })).toBeTruthy();
   });
+});
 
+describe('OperationScreen search state and restart', () => {
   it('Esc in the account search goes back to Amount keeping the amount (#14)', async () => {
     setup();
     await typeAmount('500');

@@ -54,7 +54,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-describe('operation +page', () => {
+describe('operation +page loading', () => {
   it('asks for at least two accounts when fewer are loaded', async () => {
     listAccounts.mockResolvedValue([twoAccounts[0]]);
     render(Page);
@@ -80,7 +80,9 @@ describe('operation +page', () => {
     expect(window.localStorage.getItem('monip:token')).toBeNull();
     expect(navigation.invalidateAll).toHaveBeenCalled();
   });
+});
 
+describe('operation +page saving', () => {
   it('renders the operation screen and saves through createTransaction', async () => {
     listAccounts.mockResolvedValue(twoAccounts);
     createTransaction.mockResolvedValue({});
