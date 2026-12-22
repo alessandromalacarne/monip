@@ -130,7 +130,7 @@ GET  /api/pluggy/accounts   — Pluggy accounts of the configured item,
 POST /api/pluggy/sync {
   "wallet_account_id": 1,          — Monip wallet account to import into
   "pluggy_account_id": "<uuid>",   — Pluggy BANK account id (from above)
-  "date_from": "2026-01-01",       — optional; default: 90 days before date_to
+  "date_from": "2026-01-01",       — optional; default: start of the 90-day window ending at date_to
   "date_to":   "2026-03-31"        — optional; default: today
 }
 → { "created": n, "duplicates": n, "skipped_pending": n,

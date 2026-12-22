@@ -349,7 +349,8 @@ async fn sync_defaults_to_a_90_day_window() {
     let (_, from, to) = &seen[0];
     let from = chrono::NaiveDate::parse_from_str(from, "%Y-%m-%d").unwrap();
     let to = chrono::NaiveDate::parse_from_str(to, "%Y-%m-%d").unwrap();
-    assert_eq!(to.signed_duration_since(from).num_days(), 90);
+    // Inclusive span [from, to] is exactly 90 calendar days.
+    assert_eq!(to.signed_duration_since(from).num_days() + 1, 90);
 }
 
 #[tokio::test]
@@ -605,7 +606,8 @@ async fn sync_rejects_invalid_dates_and_empty_account_and_defaults_single_bounds
     let (status, _) = api.sync(wallet_id, "   ").await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
-    // Only date_to given: date_from defaults to 90 days before it.
+    // Only date_to given: date_from defaults to the start of the inclusive
+    // 90-day window ending at date_to.
     let (status, body) = post(json!({
         "wallet_account_id": wallet_id,
         "pluggy_account_id": MP_ACCOUNT,
@@ -619,7 +621,7 @@ async fn sync_rejects_invalid_dates_and_empty_account_and_defaults_single_bounds
         assert_eq!(to, "2026-03-31");
         let from = chrono::NaiveDate::parse_from_str(from, "%Y-%m-%d").unwrap();
         let to = chrono::NaiveDate::parse_from_str(to, "%Y-%m-%d").unwrap();
-        assert_eq!(to.signed_duration_since(from).num_days(), 90);
+        assert_eq!(to.signed_duration_since(from).num_days() + 1, 90);
     }
 
     // Only date_from given: date_to defaults to today at fixed -03:00.

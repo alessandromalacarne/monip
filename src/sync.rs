@@ -289,7 +289,9 @@ async fn sync_transactions(
         None => {
             let to = NaiveDate::parse_from_str(&date_to, "%Y-%m-%d")
                 .map_err(|_| AppError::validation("invalid date_to"))?;
-            (to - Duration::days(DEFAULT_WINDOW_DAYS))
+            // Inclusive window [date_from, date_to] spans exactly
+            // DEFAULT_WINDOW_DAYS calendar days.
+            (to - Duration::days(DEFAULT_WINDOW_DAYS - 1))
                 .format("%Y-%m-%d")
                 .to_string()
         }
