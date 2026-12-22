@@ -1,11 +1,50 @@
 mod common;
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
-use common::pluggy::{Api, CARD_ACCOUNT, MP_ACCOUNT, fake_pluggy, tx};
-use monip::account::AccountStore;
+use common::pluggy::{Api, CARD_ACCOUNT, MP_ACCOUNT, fake_pluggy, payment, tx};
+use monip::account::{Account, AccountKind, AccountStore};
+use monip::error::StoreError;
 use monip::pluggy::Merchant;
 use monip::sqlite::SqliteStore;
+use monip::sync::PluggySync;
+use monip::transaction::TransactionStore;
 use serde_json::json;
+
+/// `AccountStore` wrapper that counts `list_accounts` calls, delegating
+/// everything else to the wrapped store.
+struct CountingAccounts {
+    inner: Arc<dyn AccountStore>,
+    list_calls: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl AccountStore for CountingAccounts {
+    async fn list_accounts(&self) -> Result<Vec<Account>, StoreError> {
+        self.list_calls.fetch_add(1, Ordering::SeqCst);
+        self.inner.list_accounts().await
+    }
+    async fn get_account(&self, id: i64) -> Result<Option<Account>, StoreError> {
+        self.inner.get_account(id).await
+    }
+    async fn create_account(&self, name: &str, kind: AccountKind) -> Result<Account, StoreError> {
+        self.inner.create_account(name, kind).await
+    }
+    async fn update_account(
+        &self,
+        id: i64,
+        name: &str,
+        kind: AccountKind,
+    ) -> Result<Option<Account>, StoreError> {
+        self.inner.update_account(id, name, kind).await
+    }
+    async fn delete_account(&self, id: i64) -> Result<bool, StoreError> {
+        self.inner.delete_account(id).await
+    }
+}
 
 #[tokio::test]
 async fn sync_imports_posted_transactions_and_skips_the_rest() {
@@ -268,4 +307,50 @@ async fn sync_rejects_unknown_payload_fields() {
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(txs.unwrap().as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn sync_lists_accounts_once_for_repeated_counterparties() {
+    let store = Arc::new(
+        SqliteStore::connect("sqlite::memory:")
+            .await
+            .expect("connect in-memory db"),
+    );
+    let wallet = store
+        .create_account("Mercado Pago", AccountKind::Wallet)
+        .await
+        .unwrap();
+
+    let list_calls = Arc::new(AtomicUsize::new(0));
+    let counting: Arc<dyn AccountStore> = Arc::new(CountingAccounts {
+        inner: store.clone(),
+        list_calls: list_calls.clone(),
+    });
+    let transactions: Arc<dyn TransactionStore> = store;
+
+    let mut fake = fake_pluggy();
+    fake.transactions = (1..=3)
+        .map(|n| {
+            tx(
+                &format!("tx-repeat-{n}"),
+                Some(&format!("prov-repeat-{n}")),
+                -10.0,
+                "Bakery run",
+                Some(payment(None, Some("Padaria Pão Dourado"), None)),
+            )
+        })
+        .collect();
+
+    let sync = PluggySync::new(Arc::new(fake), "item-1".to_string(), counting, transactions);
+    let report = sync
+        .sync(wallet.id, MP_ACCOUNT, "2026-01-01", "2026-01-31")
+        .await
+        .unwrap();
+
+    assert_eq!(report.created, 3);
+    assert_eq!(
+        list_calls.load(Ordering::SeqCst),
+        1,
+        "sync must snapshot accounts once, not list them per transaction"
+    );
 }

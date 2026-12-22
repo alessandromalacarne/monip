@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -56,9 +57,60 @@ pub struct NameCollision {
     pub kind: String,
 }
 
+#[derive(Clone)]
 enum ExternalLookup {
     External(i64),
     Collision(NameCollision),
+}
+
+/// Per-sync snapshot of account-name → external/collision lookup, loaded
+/// with a single `list_accounts` call so importing N transactions does not
+/// re-list (and re-scan) the accounts for each one. Accounts created or
+/// discovered (lost race) during the sync are inserted into the snapshot.
+struct ExternalAccounts {
+    by_name: HashMap<String, ExternalLookup>,
+}
+
+impl ExternalAccounts {
+    async fn load(accounts: &Arc<dyn AccountStore>) -> Result<Self, SyncError> {
+        let all = accounts.list_accounts().await?;
+        Ok(Self {
+            by_name: all
+                .into_iter()
+                .map(|account| (account.name.clone(), lookup_for(account)))
+                .collect(),
+        })
+    }
+
+    async fn find_or_create(
+        &mut self,
+        accounts: &Arc<dyn AccountStore>,
+        name: &str,
+    ) -> Result<ExternalLookup, SyncError> {
+        if let Some(lookup) = self.by_name.get(name) {
+            return Ok(lookup.clone());
+        }
+        let lookup = match accounts.create_account(name, AccountKind::External).await {
+            Ok(account) => ExternalLookup::External(account.id),
+            // Lost a race with a concurrent writer creating the same name:
+            // reuse it if it is external, otherwise report the collision.
+            Err(StoreError::Conflict(_)) => {
+                let all = accounts.list_accounts().await?;
+                match all.into_iter().find(|account| account.name == name) {
+                    Some(account) => lookup_for(account),
+                    None => {
+                        return Err(StoreError::Conflict(format!(
+                            "account name {name} already exists"
+                        ))
+                        .into());
+                    }
+                }
+            }
+            Err(err) => return Err(err.into()),
+        };
+        self.by_name.insert(name.to_string(), lookup.clone());
+        Ok(lookup)
+    }
 }
 
 /// Synchronizes transactions from one Pluggy item into the ledger.
@@ -106,9 +158,12 @@ impl PluggySync {
             .transactions(pluggy_account_id, date_from, date_to)
             .await?;
 
+        let mut externals = ExternalAccounts::load(&self.accounts).await?;
+
         let mut report = SyncReport::default();
         for tx in &fetched {
-            self.import_one(&mut report, wallet_account_id, tx).await?;
+            self.import_one(&mut report, &mut externals, wallet_account_id, tx)
+                .await?;
         }
         Ok(report)
     }
@@ -162,6 +217,7 @@ impl PluggySync {
     async fn import_one(
         &self,
         report: &mut SyncReport,
+        externals: &mut ExternalAccounts,
         wallet_account_id: i64,
         tx: &PluggyTransaction,
     ) -> Result<(), SyncError> {
@@ -191,7 +247,10 @@ impl PluggySync {
             return Ok(());
         };
 
-        let external_account_id = match self.find_or_create_external(&counterparty).await? {
+        let external_account_id = match externals
+            .find_or_create(&self.accounts, &counterparty)
+            .await?
+        {
             ExternalLookup::External(id) => id,
             ExternalLookup::Collision(collision) => {
                 record_collision(report, collision);
@@ -215,33 +274,6 @@ impl PluggySync {
             None => report.duplicates += 1,
         }
         Ok(())
-    }
-
-    async fn find_or_create_external(&self, name: &str) -> Result<ExternalLookup, SyncError> {
-        if let Some(account) = self.find_by_name(name).await? {
-            return Ok(lookup_for(account));
-        }
-        match self
-            .accounts
-            .create_account(name, AccountKind::External)
-            .await
-        {
-            Ok(account) => Ok(ExternalLookup::External(account.id)),
-            // Lost a race with a concurrent writer creating the same name:
-            // reuse it if it is external, otherwise report the collision.
-            Err(StoreError::Conflict(_)) => match self.find_by_name(name).await? {
-                Some(account) => Ok(lookup_for(account)),
-                None => {
-                    Err(StoreError::Conflict(format!("account name {name} already exists")).into())
-                }
-            },
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    async fn find_by_name(&self, name: &str) -> Result<Option<Account>, SyncError> {
-        let accounts = self.accounts.list_accounts().await?;
-        Ok(accounts.into_iter().find(|account| account.name == name))
     }
 }
 
