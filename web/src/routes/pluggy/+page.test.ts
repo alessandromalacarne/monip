@@ -243,6 +243,79 @@ describe('pluggy +page errors', () => {
     expect(listPluggyAccounts).not.toHaveBeenCalled();
   });
 
+  it('offers Change credentials when loading with stored credentials fails', async () => {
+    listPluggyAccounts.mockRejectedValue(
+      new ApiError(500, 'internal server error'),
+    );
+    render(Page);
+
+    const change = await screen.findByRole('button', {
+      name: 'Change credentials',
+    });
+    await fireEvent.click(change);
+
+    expect(await screen.findByLabelText(/Client secret/)).toBeTruthy();
+    expect(window.localStorage.getItem('monip:pluggy-credentials')).toBeNull();
+  });
+
+  it('does not save credentials that Pluggy rejects', async () => {
+    window.localStorage.removeItem('monip:pluggy-credentials');
+    listPluggyAccounts.mockRejectedValue(
+      new ApiError(422, 'pluggy rejected the credentials'),
+    );
+    render(Page);
+    await screen.findByLabelText(/Client secret/);
+    await fireEvent.input(screen.getByLabelText(/Client ID/), {
+      target: { value: 'cid' },
+    });
+    await fireEvent.input(screen.getByLabelText(/Client secret/), {
+      target: { value: 'wrong' },
+    });
+    await fireEvent.input(screen.getByLabelText(/Item ID/), {
+      target: { value: 'item-1' },
+    });
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Save credentials' }),
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('rejected the credentials');
+    expect(listPluggyAccounts).toHaveBeenCalledWith({
+      client_id: 'cid',
+      client_secret: 'wrong',
+      item_id: 'item-1',
+    });
+    expect(window.localStorage.getItem('monip:pluggy-credentials')).toBeNull();
+    expect(screen.getByLabelText(/Client secret/)).toBeTruthy();
+  });
+
+  it('saves credentials Pluggy accepts and shows the sync form', async () => {
+    window.localStorage.removeItem('monip:pluggy-credentials');
+    render(Page);
+    await screen.findByLabelText(/Client secret/);
+    await fireEvent.input(screen.getByLabelText(/Client ID/), {
+      target: { value: storedCredentials.client_id },
+    });
+    await fireEvent.input(screen.getByLabelText(/Client secret/), {
+      target: { value: storedCredentials.client_secret },
+    });
+    await fireEvent.input(screen.getByLabelText(/Item ID/), {
+      target: { value: storedCredentials.item_id },
+    });
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Save credentials' }),
+    );
+
+    expect(
+      await screen.findByRole('button', { name: 'Sync transactions' }),
+    ).toBeTruthy();
+    expect(
+      JSON.parse(
+        window.localStorage.getItem('monip:pluggy-credentials') ?? 'null',
+      ),
+    ).toEqual(storedCredentials);
+  });
+
   it('shows the sync error and keeps the form when syncing fails', async () => {
     const submit = await readyPage();
     await selectOption(

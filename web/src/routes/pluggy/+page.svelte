@@ -96,6 +96,20 @@
       return;
     }
     credentialError = null;
+    try {
+      // Validate against Pluggy before persisting: rejected credentials
+      // stay only in the form fields, never in browser storage.
+      await api.listPluggyAccounts(entered);
+    } catch (err) {
+      if (await handleUnauthorized(err)) {
+        return;
+      }
+      credentialError =
+        err instanceof Error
+          ? err.message
+          : 'Could not validate Pluggy credentials';
+      return;
+    }
     savePluggyCredentials(entered);
     credentials = entered;
     await loadAll();
@@ -187,6 +201,11 @@
   {/if}
 {:else if error}
   <p class="error" role="alert">{error}</p>
+  <p class="muted">
+    <button type="button" onclick={changeCredentials}>
+      Change credentials
+    </button>
+  </p>
 {:else}
   <p class="muted">
     Using saved Pluggy credentials.
