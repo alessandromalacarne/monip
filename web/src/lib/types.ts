@@ -64,3 +64,34 @@ export interface Dashboard {
   category_totals: CategoryTotal[];
   net_worth_cents: number;
 }
+
+export interface PluggyAccount {
+  id: string;
+  type: string;
+  subtype: string | null;
+  name: string;
+  currencyCode: string | null;
+}
+
+export interface SyncPayload {
+  wallet_account_id: number;
+  pluggy_account_id: string;
+  date_from?: string;
+  date_to?: string;
+}
+
+export interface NameCollision {
+  name: string;
+  account_id: number;
+  kind: string;
+}
+
+export interface SyncReport {
+  created: number;
+  duplicates: number;
+  skipped_pending: number;
+  skipped_no_counterparty: number;
+  skipped_unsupported: number;
+  skipped_name_collision: number;
+  name_collisions: NameCollision[];
+}
