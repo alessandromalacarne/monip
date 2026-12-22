@@ -69,7 +69,13 @@ typed digits build the amount in cents (`1250` → `R$ 12,50`), then From and
 To accounts are picked by tap or by searching their name, details are
 optional, and Confirm operation creates the same transfer. Accounts and categories have
 their own pages; deleting an account used by a transaction is refused,
-and deleting a category clears it from transactions.
+and deleting a category clears it from transactions. The Pluggy page
+(`/pluggy`) syncs bank transactions: pick a Pluggy `BANK` account in BRL
+and the Monip wallet to import into, optionally set From/To dates
+(blank keeps the server's 90-day default), and it shows the sync report
+(created, duplicates, skips, and any name collisions). When Pluggy is
+not configured the page explains which `MONIP_PLUGGY_*` variables to set
+instead of showing the raw `422`.
 
 ## Auth
 
