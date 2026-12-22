@@ -164,15 +164,40 @@ impl HttpPluggyClient {
 
     async fn get_json<T: serde::de::DeserializeOwned>(&self, path: &str) -> Result<T, PluggyError> {
         let key = self.api_key().await?;
+        let response = self.send_get(path, &key).await?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            // The cached key was rejected (revoked or expired ahead of its
+            // local TTL): drop it, fetch a fresh one, and retry once. A
+            // second 401 falls through to decode as a normal error.
+            self.invalidate_api_key(&key).await;
+            let key = self.api_key().await?;
+            let response = self.send_get(path, &key).await?;
+            return decode(response, &format!("GET {path}")).await;
+        }
+        decode(response, &format!("GET {path}")).await
+    }
+
+    async fn send_get(
+        &self,
+        path: &str,
+        key: &str,
+    ) -> Result<reqwest::Response, PluggyError> {
         let url = format!("{}{}", self.base_url, path);
-        let response = self
-            .http
+        self.http
             .get(&url)
             .header("X-API-KEY", key)
             .send()
             .await
-            .map_err(|err| PluggyError::Upstream(format!("GET {path} failed: {err}")))?;
-        decode(response, &format!("GET {path}")).await
+            .map_err(|err| PluggyError::Upstream(format!("GET {path} failed: {err}")))
+    }
+
+    async fn invalidate_api_key(&self, used_key: &str) {
+        let mut cached = self.api_key.lock().await;
+        // Only clear the entry if it is still the key that was rejected;
+        // a concurrent request may already have refreshed it.
+        if matches!(cached.as_ref(), Some((key, _)) if key == used_key) {
+            *cached = None;
+        }
     }
 }
 
@@ -438,5 +463,114 @@ mod tests {
         assert!(message.contains("500"), "{message}");
         assert!(message.contains("connector unavailable"), "{message}");
         assert!(!message.contains("do-not-leak"), "{message}");
+    }
+
+    struct RotatingState {
+        auth_calls: AtomicUsize,
+    }
+
+    async fn auth_rotating(
+        State(state): State<Arc<RotatingState>>,
+        Json(body): Json<serde_json::Value>,
+    ) -> Json<serde_json::Value> {
+        assert_eq!(body["clientId"], "cid");
+        assert_eq!(body["clientSecret"], "s3cr3t");
+        let n = state.auth_calls.fetch_add(1, Ordering::SeqCst) + 1;
+        Json(serde_json::json!({ "apiKey": format!("key-{n}") }))
+    }
+
+    async fn transactions_reject_first_key(
+        headers: HeaderMap,
+    ) -> (StatusCode, Json<serde_json::Value>) {
+        let key = headers.get("x-api-key").and_then(|v| v.to_str().ok());
+        match key {
+            Some("key-1") => (
+                StatusCode::UNAUTHORIZED,
+                Json(serde_json::json!({ "codeDescription": "api key expired" })),
+            ),
+            Some("key-2") => (
+                StatusCode::OK,
+                Json(serde_json::json!({
+                    "results": [{
+                        "id": "tx-1",
+                        "amount": -5.0,
+                        "date": "2026-01-10T15:00:00.000Z",
+                        "status": "POSTED",
+                        "accountId": "acc-1"
+                    }],
+                    "next": null
+                })),
+            ),
+            other => panic!("unexpected api key: {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn expired_key_is_refreshed_and_request_retried_once() {
+        let state = Arc::new(RotatingState {
+            auth_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth_rotating))
+            .route("/v2/transactions", get(transactions_reject_first_key))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let txs = client
+            .transactions("acc-1", "2026-01-01", "2026-01-31")
+            .await
+            .expect("401 with the cached key must refresh and retry");
+        assert_eq!(txs.len(), 1);
+        assert_eq!(state.auth_calls.load(Ordering::SeqCst), 2);
+    }
+
+    async fn transactions_always_401() -> (StatusCode, Json<serde_json::Value>) {
+        (
+            StatusCode::UNAUTHORIZED,
+            Json(serde_json::json!({ "codeDescription": "api key expired" })),
+        )
+    }
+
+    #[tokio::test]
+    async fn persistent_401_is_not_retried_forever() {
+        let state = Arc::new(RotatingState {
+            auth_calls: AtomicUsize::new(0),
+        });
+        let app = Router::new()
+            .route("/auth", post(auth_rotating))
+            .route("/accounts", get(transactions_always_401))
+            .with_state(state.clone());
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let client = HttpPluggyClient::new(
+            format!("http://{addr}"),
+            "cid".to_string(),
+            "s3cr3t".to_string(),
+        )
+        .unwrap();
+
+        let err = client
+            .accounts("item-1")
+            .await
+            .expect_err("persistent 401 must surface as an error");
+        let message = err.to_string();
+        assert!(message.contains("401"), "{message}");
+        // Initial key plus exactly one refresh: the retry is bounded.
+        assert_eq!(state.auth_calls.load(Ordering::SeqCst), 2);
     }
 }
