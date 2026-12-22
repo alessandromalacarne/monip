@@ -103,8 +103,11 @@ fn is_foreign_key_violation(err: &sqlx::Error) -> bool {
 
 fn map_db(err: sqlx::Error) -> StoreError {
     if is_unique_violation(&err) {
-        // The only UNIQUE constraints are account/category names.
-        StoreError::Conflict("name already exists".to_string())
+        // Call sites that know which name was involved check for it first
+        // and return a specific message; this fallback covers races on
+        // those checks and other unique indexes without claiming a name
+        // was the cause.
+        StoreError::Conflict("unique constraint violated".to_string())
     } else if is_foreign_key_violation(&err) {
         StoreError::Invalid("referenced record does not exist".to_string())
     } else {
@@ -517,7 +520,15 @@ impl TransactionStore for SqliteStore {
         external_id: &str,
         new: NewTransaction,
     ) -> Result<Option<Transaction>, StoreError> {
-        let mut db = self.pool.begin().await.map_err(map_db)?;
+        // BEGIN IMMEDIATE takes the write lock up front: concurrent imports
+        // queue on busy_timeout instead of failing with a busy-snapshot
+        // error when a deferred transaction tries to upgrade its read
+        // snapshot, so the count check below sees committed duplicates.
+        let mut db = self
+            .pool
+            .begin_with("BEGIN IMMEDIATE")
+            .await
+            .map_err(map_db)?;
         let existing: i64 = sqlx::query_scalar(
             "SELECT COUNT(*) FROM transactions WHERE source = ? AND external_id = ?",
         )
@@ -544,8 +555,16 @@ impl TransactionStore for SqliteStore {
         .bind(&timestamp)
         .bind(&timestamp)
         .execute(&mut *db)
-        .await
-        .map_err(map_db)?;
+        .await;
+        let result = match result {
+            Ok(result) => result,
+            // A writer outside this transaction's lock (e.g. another
+            // process on an older binary) committed the same
+            // (source, external_id) first: that is a duplicate, not a
+            // name conflict. Dropping `db` rolls this transaction back.
+            Err(err) if is_unique_violation(&err) => return Ok(None),
+            Err(err) => return Err(map_db(err)),
+        };
         let id = result.last_insert_rowid();
         let legs = insert_legs(&mut db, id, &new.legs).await?;
         db.commit().await.map_err(map_db)?;
@@ -683,7 +702,12 @@ mod tests {
             "INSERT INTO accounts (name, kind, created_at) VALUES ('Checking', 'wallet', 'now')";
         sqlx::query(insert).execute(&store.pool).await.unwrap();
         let err = sqlx::query(insert).execute(&store.pool).await.unwrap_err();
-        assert!(matches!(map_db(err), StoreError::Conflict(_)));
+        // The fallback must stay neutral: map_db cannot know which unique
+        // constraint fired, so it must not claim a name was involved.
+        assert!(matches!(
+            map_db(err),
+            StoreError::Conflict(ref message) if message == "unique constraint violated"
+        ));
     }
 
     #[tokio::test]
