@@ -39,10 +39,8 @@ INSERT INTO accounts (name, kind, created_at) VALUES ('Old Wallet', 'wallet', 'n
 "#;
 
 fn db_path(test: &str) -> std::path::PathBuf {
-    let path = std::env::temp_dir().join(format!(
-        "monip-migrations-{test}-{}.db",
-        std::process::id()
-    ));
+    let path =
+        std::env::temp_dir().join(format!("monip-migrations-{test}-{}.db", std::process::id()));
     let _ = std::fs::remove_file(&path);
     path
 }
@@ -64,10 +62,13 @@ async fn pool_for(path: &std::path::Path) -> SqlitePool {
 }
 
 async fn columns(pool: &SqlitePool, table: &str) -> Vec<String> {
-    let rows = sqlx::query(&format!("SELECT name FROM pragma_table_info('{table}')"))
-        .fetch_all(pool)
-        .await
-        .expect("pragma_table_info");
+    // `table` is a literal at every call site below; AssertSqlSafe marks it.
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT name FROM pragma_table_info('{table}')"
+    )))
+    .fetch_all(pool)
+    .await
+    .expect("pragma_table_info");
     rows.iter()
         .map(|row| row.try_get::<String, _>("name").expect("name column"))
         .collect()
@@ -89,7 +90,13 @@ async fn fresh_database_is_migrated_to_the_latest_version_once() {
     let store = SqliteStore::connect(&url(&path))
         .await
         .expect("fresh connect migrates");
-    assert!(store.list_accounts().await.expect("list accounts").is_empty());
+    assert!(
+        store
+            .list_accounts()
+            .await
+            .expect("list accounts")
+            .is_empty()
+    );
     drop(store);
 
     // Reopening must not re-apply migrations (ALTER would fail on a second run).
@@ -104,7 +111,12 @@ async fn fresh_database_is_migrated_to_the_latest_version_once() {
     for expected in ["category_id", "source", "external_id"] {
         assert!(tx_columns.iter().any(|c| c == expected), "{tx_columns:?}");
     }
-    assert!(!columns(&pool, "legs").await.iter().any(|c| c == "category_id"));
+    assert!(
+        !columns(&pool, "legs")
+            .await
+            .iter()
+            .any(|c| c == "category_id")
+    );
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -113,7 +125,10 @@ async fn fresh_database_is_migrated_to_the_latest_version_once() {
 async fn untracked_master_shape_database_upgrades_in_place() {
     let path = db_path("master-shape");
     let pool = pool_for(&path).await;
-    sqlx::raw_sql(MASTER_BASELINE).execute(&pool).await.expect("baseline");
+    sqlx::raw_sql(MASTER_BASELINE)
+        .execute(&pool)
+        .await
+        .expect("baseline");
     sqlx::query(
         "INSERT INTO accounts (name, kind, created_at) VALUES ('Old Wallet', 'wallet', 'now')",
     )
@@ -133,7 +148,12 @@ async fn untracked_master_shape_database_upgrades_in_place() {
 
     let pool = pool_for(&path).await;
     assert_eq!(applied_versions(&pool).await, vec![1, 2]);
-    assert!(columns(&pool, "transactions").await.iter().any(|c| c == "source"));
+    assert!(
+        columns(&pool, "transactions")
+            .await
+            .iter()
+            .any(|c| c == "source")
+    );
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -142,7 +162,10 @@ async fn untracked_master_shape_database_upgrades_in_place() {
 async fn pre_v2_shape_database_fails_fast_with_recreate_guidance() {
     let path = db_path("pre-v2");
     let pool = pool_for(&path).await;
-    sqlx::raw_sql(PRE_V2_SCHEMA).execute(&pool).await.expect("old schema");
+    sqlx::raw_sql(PRE_V2_SCHEMA)
+        .execute(&pool)
+        .await
+        .expect("old schema");
     pool.close().await;
 
     let err = match SqliteStore::connect(&url(&path)).await {

@@ -100,7 +100,7 @@ beforeEach(() => {
 
 afterEach(() => cleanup());
 
-describe('pluggy +page', () => {
+describe('pluggy +page sync report', () => {
   it('syncs the chosen bank account into the chosen wallet and shows the report', async () => {
     const submit = await readyPage();
     expect((submit as HTMLButtonElement).disabled).toBe(true);
@@ -149,7 +149,9 @@ describe('pluggy +page', () => {
     ).toContain('1');
     expect(screen.getByText(/Loja do Ze/)).toBeTruthy();
   });
+});
 
+describe('pluggy +page account selection', () => {
   it('ignores the external account and disables sync for a credit account', async () => {
     const submit = await readyPage();
     const walletSelect = screen.getByLabelText(
@@ -197,7 +199,9 @@ describe('pluggy +page', () => {
       date_to: '2026-03-31',
     });
   });
+});
 
+describe('pluggy +page errors', () => {
   it('explains the missing configuration when Pluggy answers 422 on load', async () => {
     listPluggyAccounts.mockRejectedValue(
       new ApiError(422, 'pluggy is not configured'),
