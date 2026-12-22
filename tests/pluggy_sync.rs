@@ -685,3 +685,90 @@ async fn concurrent_imports_of_same_external_id_count_duplicates_not_errors() {
     assert_eq!(duplicates, 15);
     let _ = std::fs::remove_file(&path);
 }
+
+#[tokio::test]
+async fn sync_skips_and_reports_counterparty_name_collisions() {
+    let collide_wallet = tx(
+        "tx-collide-wallet",
+        Some("prov-collide-wallet"),
+        100.0,
+        "Pix recebido",
+        Some(PaymentData {
+            payer: Some(party("Mercado Pago")),
+            receiver: None,
+            payment_method: Some("PIX".to_string()),
+        }),
+    );
+    let normal = tx(
+        "tx-normal",
+        Some("prov-normal"),
+        -25.90,
+        "Compra no débito",
+        Some(PaymentData {
+            payer: None,
+            receiver: Some(party("Padaria Pão Dourado")),
+            payment_method: None,
+        }),
+    );
+    let collide_equity = tx(
+        "tx-collide-equity",
+        Some("prov-collide-equity"),
+        -5.0,
+        "Aporte",
+        Some(PaymentData {
+            payer: None,
+            receiver: Some(party("Initial Capital")),
+            payment_method: None,
+        }),
+    );
+    let collide_wallet_again = tx(
+        "tx-collide-wallet-2",
+        Some("prov-collide-wallet-2"),
+        -7.0,
+        "Pix enviado",
+        Some(PaymentData {
+            payer: None,
+            receiver: Some(party("Mercado Pago")),
+            payment_method: Some("PIX".to_string()),
+        }),
+    );
+
+    let mut fake = fake_pluggy();
+    fake.transactions = vec![
+        collide_wallet,
+        normal,
+        collide_equity,
+        collide_wallet_again,
+    ];
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/accounts",
+            Some(json!({ "name": "Initial Capital", "kind": "equity" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let equity_id = body.unwrap()["id"].as_i64().unwrap();
+
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["created"], 1);
+    assert_eq!(body["skipped_name_collision"], 3);
+
+    let collisions = body["name_collisions"].as_array().expect("collisions array");
+    assert_eq!(collisions.len(), 2, "{collisions:?}");
+    assert_eq!(collisions[0]["name"], "Mercado Pago");
+    assert_eq!(collisions[0]["account_id"], wallet_id);
+    assert_eq!(collisions[0]["kind"], "wallet");
+    assert_eq!(collisions[1]["name"], "Initial Capital");
+    assert_eq!(collisions[1]["account_id"], equity_id);
+    assert_eq!(collisions[1]["kind"], "equity");
+
+    // The non-colliding row still imports; the sync does not abort.
+    let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(txs.unwrap().as_array().unwrap().len(), 1);
+}
