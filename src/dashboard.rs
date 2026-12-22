@@ -52,10 +52,7 @@ struct DashboardQuery {
     to: Option<String>,
 }
 
-async fn dashboard(
-    State(state): State<DashboardState>,
-    Query(query): Query<DashboardQuery>,
-) -> Result<Json<Dashboard>, AppError> {
+fn validated_range(query: &DashboardQuery) -> Result<(Option<String>, Option<String>), AppError> {
     let from = query
         .from
         .as_deref()
@@ -68,7 +65,12 @@ async fn dashboard(
         .map(validate_date)
         .transpose()
         .map_err(AppError::validation)?;
+    Ok((from, to))
+}
 
+async fn accounts_with_balances(
+    state: &DashboardState,
+) -> Result<(Vec<AccountWithBalance>, i64), AppError> {
     let accounts = state.accounts.list_accounts().await?;
     let balances: HashMap<i64, i64> = state
         .transactions
@@ -93,7 +95,14 @@ async fn dashboard(
             balance_cents,
         });
     }
+    Ok((accounts_with_balance, net_worth_cents))
+}
 
+async fn category_totals_for(
+    state: &DashboardState,
+    from: Option<&str>,
+    to: Option<&str>,
+) -> Result<Vec<CategoryTotal>, AppError> {
     let categories: HashMap<i64, Category> = state
         .categories
         .list_categories()
@@ -102,11 +111,7 @@ async fn dashboard(
         .map(|category| (category.id, category))
         .collect();
     let mut category_totals = Vec::new();
-    for (category_id, amount_cents) in state
-        .transactions
-        .category_totals(from.as_deref(), to.as_deref())
-        .await?
-    {
+    for (category_id, amount_cents) in state.transactions.category_totals(from, to).await? {
         if let Some(category) = categories.get(&category_id) {
             category_totals.push(CategoryTotal {
                 category: category.clone(),
@@ -114,9 +119,19 @@ async fn dashboard(
             });
         }
     }
+    Ok(category_totals)
+}
+
+async fn dashboard(
+    State(state): State<DashboardState>,
+    Query(query): Query<DashboardQuery>,
+) -> Result<Json<Dashboard>, AppError> {
+    let (from, to) = validated_range(&query)?;
+    let (accounts, net_worth_cents) = accounts_with_balances(&state).await?;
+    let category_totals = category_totals_for(&state, from.as_deref(), to.as_deref()).await?;
 
     Ok(Json(Dashboard {
-        accounts: accounts_with_balance,
+        accounts,
         category_totals,
         net_worth_cents,
     }))
