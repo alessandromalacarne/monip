@@ -122,12 +122,17 @@ jobs:
       - name: Cache Cargo dependencies
         uses: Swatinem/rust-cache@v2
 
-      # cargo-llvm-cov backs coverage; tokei + rust-code-analysis are what
-      # mido's size/analysis gates measure with (exit 127 INCOMPLETE without).
-      - name: Install cargo-llvm-cov, tokei and rust-code-analysis
+      - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@v2
         with:
-          tool: cargo-llvm-cov, tokei, rust-code-analysis
+          tool: cargo-llvm-cov
+
+      # tokei + rust-code-analysis are what mido's size/analysis gates measure
+      # with (exit 127 INCOMPLETE without on the runner). install-action has
+      # no prebuilt for them (its binstall fallback fails to resolve), so
+      # build from source.
+      - name: Install tokei and rust-code-analysis
+        run: cargo install --locked tokei rust-code-analysis
 
       - name: Install mido
         env:
