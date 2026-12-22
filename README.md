@@ -72,7 +72,8 @@ and the Monip wallet to import into, optionally set From/To dates
 (blank keeps the server's 90-day default), and it shows the sync report
 (created, duplicates, skips, and any name collisions). The page first
 asks for Pluggy credentials (kept in browser storage); builds without
-the `pluggy` feature hide the page entirely.
+the `pluggy` feature hide the nav link and the page explains that
+Pluggy is not enabled.
 
 ## Checks
 
