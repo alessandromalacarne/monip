@@ -50,7 +50,7 @@ pub struct HttpPluggyClient {
     base_url: String,
     http: reqwest::Client,
     // Single-entry cache: a different client's credentials evict the entry.
-    // Only a hash of the credentials is kept, never the secret itself.
+    // Only a hash of the client id and secret is kept, never the secret itself.
     api_key: Arc<Mutex<Option<CachedApiKey>>>,
 }
 
