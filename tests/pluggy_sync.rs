@@ -622,8 +622,14 @@ async fn sync_rejects_invalid_dates_and_empty_account_and_defaults_single_bounds
         assert_eq!(to.signed_duration_since(from).num_days(), 90);
     }
 
-    // Only date_from given: date_to defaults to today (UTC).
-    let today = chrono::Utc::now().date_naive().format("%Y-%m-%d").to_string();
+    // Only date_from given: date_to defaults to today at fixed -03:00.
+    let today = chrono::Utc::now()
+        .with_timezone(
+            &chrono::FixedOffset::east_opt(-3 * 60 * 60).expect("fixed -03:00 offset"),
+        )
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string();
     let (status, body) = post(json!({
         "wallet_account_id": wallet_id,
         "pluggy_account_id": MP_ACCOUNT,
