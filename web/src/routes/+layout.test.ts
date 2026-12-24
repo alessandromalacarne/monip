@@ -27,12 +27,14 @@ async function redirectLocation(pathname: string): Promise<string> {
   throw new Error(`expected redirect for ${pathname}`);
 }
 
-describe('token gate (root layout load)', () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    clearToken();
-    getFeatures.mockResolvedValue({ pluggy: false });
-  });
+function resetFeatureFlag() {
+  vi.clearAllMocks();
+  clearToken();
+  getFeatures.mockResolvedValue({ pluggy: false });
+}
+
+describe('token gate redirects (root layout load)', () => {
+  beforeEach(resetFeatureFlag);
 
   afterEach(() => vi.restoreAllMocks());
 
@@ -53,6 +55,12 @@ describe('token gate (root layout load)', () => {
       pluggyEnabled: false,
     });
   });
+});
+
+describe('pluggy flag in root layout load', () => {
+  beforeEach(resetFeatureFlag);
+
+  afterEach(() => vi.restoreAllMocks());
 
   it('reports pluggyEnabled from /api/features when a token is stored', async () => {
     saveToken('true-token');
