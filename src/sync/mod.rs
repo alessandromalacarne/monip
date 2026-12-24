@@ -13,7 +13,8 @@ mod mapping;
 pub use http::router;
 
 use mapping::{
-    counterparty_name, description_for, external_id, pluggy_date, supported_amount_cents,
+    amount_to_cents, clean_text, counterparty_name, description_for, external_id, pluggy_date,
+    supported_amount_cents,
 };
 
 const SOURCE: &str = "pluggy";
@@ -48,6 +49,42 @@ pub struct SyncReport {
     pub skipped_unsupported: usize,
     pub skipped_name_collision: usize,
     pub name_collisions: Vec<NameCollision>,
+    /// Every skipped transaction, in fetch order, with the reason it was
+    /// skipped. The `skipped_*` counters above are the per-reason totals
+    /// of this list (`unsupported_*` reasons all roll up into
+    /// `skipped_unsupported`).
+    pub skipped: Vec<SkippedTransaction>,
+}
+
+/// Why a Pluggy transaction was not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkippedReason {
+    Pending,
+    UnknownStatus,
+    UnsupportedAmount,
+    InvalidDate,
+    NoCounterparty,
+    NameCollision,
+}
+
+/// One Pluggy transaction that sync did not import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedTransaction {
+    /// Pluggy's transaction id (`PluggyTransaction::id`).
+    pub pluggy_id: String,
+    pub provider_id: Option<String>,
+    /// The date exactly as Pluggy returned it (not converted).
+    pub date: String,
+    pub description: String,
+    /// Pluggy amount in cents when it converts exactly, regardless of
+    /// currency or zero; `None` for fractional/non-finite amounts.
+    pub amount_cents: Option<i64>,
+    pub currency_code: Option<String>,
+    pub status: Option<String>,
+    pub reason: SkippedReason,
+    /// Counterparty name when one could be derived from the transaction.
+    pub counterparty: Option<String>,
 }
 
 /// A counterparty name that is already used by a non-external account.
@@ -177,33 +214,34 @@ impl PluggySync {
         match tx.status.as_deref() {
             Some("POSTED") => {}
             Some("PENDING") => {
-                report.skipped_pending += 1;
+                record_skip(report, tx, SkippedReason::Pending);
                 return Ok(());
             }
             // Missing or unknown statuses cannot be classified as
             // pending: they will not necessarily post later.
             _ => {
-                report.skipped_unsupported += 1;
+                record_skip(report, tx, SkippedReason::UnknownStatus);
                 return Ok(());
             }
         }
         let Some(amount_cents) = supported_amount_cents(tx) else {
-            report.skipped_unsupported += 1;
+            record_skip(report, tx, SkippedReason::UnsupportedAmount);
             return Ok(());
         };
         let Some(date) = pluggy_date(&tx.date) else {
-            report.skipped_unsupported += 1;
+            record_skip(report, tx, SkippedReason::InvalidDate);
             return Ok(());
         };
         let Some(counterparty) = counterparty_name(tx) else {
-            report.skipped_no_counterparty += 1;
+            record_skip(report, tx, SkippedReason::NoCounterparty);
             return Ok(());
         };
 
         let external_account_id = match self.find_or_create_external(&counterparty).await? {
             ExternalLookup::External(id) => id,
             ExternalLookup::Collision(collision) => {
-                record_collision(report, collision);
+                record_skip(report, tx, SkippedReason::NameCollision);
+                record_collision_name(report, collision);
                 return Ok(());
             }
         };
@@ -254,8 +292,31 @@ impl PluggySync {
     }
 }
 
-fn record_collision(report: &mut SyncReport, collision: NameCollision) {
-    report.skipped_name_collision += 1;
+/// Counts and records one skipped transaction. This is the single place
+/// that touches the `skipped_*` counters, so they always match `skipped`.
+fn record_skip(report: &mut SyncReport, tx: &PluggyTransaction, reason: SkippedReason) {
+    match reason {
+        SkippedReason::Pending => report.skipped_pending += 1,
+        SkippedReason::UnknownStatus
+        | SkippedReason::UnsupportedAmount
+        | SkippedReason::InvalidDate => report.skipped_unsupported += 1,
+        SkippedReason::NoCounterparty => report.skipped_no_counterparty += 1,
+        SkippedReason::NameCollision => report.skipped_name_collision += 1,
+    }
+    report.skipped.push(SkippedTransaction {
+        pluggy_id: tx.id.clone(),
+        provider_id: tx.provider_id.clone(),
+        date: tx.date.clone(),
+        description: clean_text(&tx.description),
+        amount_cents: amount_to_cents(tx.amount),
+        currency_code: tx.currency_code.clone(),
+        status: tx.status.clone(),
+        reason,
+        counterparty: counterparty_name(tx),
+    });
+}
+
+fn record_collision_name(report: &mut SyncReport, collision: NameCollision) {
     if !report
         .name_collisions
         .iter()

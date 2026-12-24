@@ -22,6 +22,70 @@ async fn sync_imports_posted_transactions_and_skips_the_rest() {
     assert_eq!(body["skipped_pending"], 1);
     assert_eq!(body["skipped_no_counterparty"], 1);
     assert_eq!(body["skipped_unsupported"], 0);
+
+    // Each skipped transaction is reported with its reason, not just counted.
+    let skipped = body["skipped"].as_array().expect("skipped array");
+    assert_eq!(skipped.len(), 2, "{skipped:?}");
+    let pending = skipped
+        .iter()
+        .find(|entry| entry["pluggy_id"] == "tx-pending")
+        .expect("pending entry");
+    assert_eq!(pending["reason"], "pending");
+    assert_eq!(pending["description"], "Scheduled payment");
+    assert_eq!(pending["amount_cents"], -1000);
+    assert_eq!(pending["counterparty"], "Landlord");
+    let no_counterparty = skipped
+        .iter()
+        .find(|entry| entry["pluggy_id"] == "tx-4")
+        .expect("no-counterparty entry");
+    assert_eq!(no_counterparty["reason"], "no_counterparty");
+    assert_eq!(no_counterparty["counterparty"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn sync_reports_unsupported_skips_with_specific_reasons() {
+    let mut unknown_status = tx("tx-unknown", Some("prov-unknown"), -1.0, "Mystery", None);
+    unknown_status.status = Some("SCHEDULED".to_string());
+    let mut fractional = tx(
+        "tx-fractional",
+        Some("prov-fractional"),
+        -10.005,
+        "Fractional",
+        None,
+    );
+    fractional.status = Some("POSTED".to_string());
+    let mut bad_date = tx("tx-bad-date", Some("prov-bad-date"), -2.0, "Bad date", None);
+    bad_date.date = "not-a-date".to_string();
+    let mut dollar = tx("tx-dollar", Some("prov-dollar"), -3.0, "Dollar", None);
+    dollar.currency_code = Some("USD".to_string());
+
+    let mut fake = fake_pluggy();
+    fake.transactions = vec![unknown_status, fractional, bad_date, dollar];
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["created"], 0);
+    // All four roll up into the existing unsupported counter.
+    assert_eq!(body["skipped_unsupported"], 4);
+
+    let skipped = body["skipped"].as_array().expect("skipped array");
+    assert_eq!(skipped.len(), 4, "{skipped:?}");
+    let reason_of = |pluggy_id: &str| {
+        skipped
+            .iter()
+            .find(|entry| entry["pluggy_id"] == pluggy_id)
+            .unwrap_or_else(|| panic!("{pluggy_id} missing in {skipped:?}"))["reason"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(reason_of("tx-unknown"), "unknown_status");
+    assert_eq!(reason_of("tx-fractional"), "unsupported_amount");
+    assert_eq!(reason_of("tx-bad-date"), "invalid_date");
+    assert_eq!(reason_of("tx-dollar"), "unsupported_amount");
 }
 
 #[tokio::test]

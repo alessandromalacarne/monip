@@ -97,6 +97,26 @@ export interface NameCollision {
   kind: string;
 }
 
+export type SkippedReason =
+  | 'pending'
+  | 'unknown_status'
+  | 'unsupported_amount'
+  | 'invalid_date'
+  | 'no_counterparty'
+  | 'name_collision';
+
+export interface SkippedTransaction {
+  pluggy_id: string;
+  provider_id: string | null;
+  date: string;
+  description: string;
+  amount_cents: number | null;
+  currency_code: string | null;
+  status: string | null;
+  reason: SkippedReason;
+  counterparty: string | null;
+}
+
 export interface SyncReport {
   created: number;
   duplicates: number;
@@ -105,4 +125,5 @@ export interface SyncReport {
   skipped_unsupported: number;
   skipped_name_collision: number;
   name_collisions: NameCollision[];
+  skipped: SkippedTransaction[];
 }

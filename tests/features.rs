@@ -1,6 +1,7 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
+#[cfg(not(feature = "pluggy"))]
 use serde_json::json;
 
 use common::{Api, TOKEN};

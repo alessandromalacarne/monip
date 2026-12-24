@@ -402,6 +402,20 @@ async fn sync_skips_and_reports_counterparty_name_collisions() {
     assert_eq!(collisions[1]["account_id"], equity_id);
     assert_eq!(collisions[1]["kind"], "equity");
 
+    // Each colliding transaction also appears in `skipped` with its reason.
+    let skipped = body["skipped"].as_array().expect("skipped array");
+    assert_eq!(skipped.len(), 3, "{skipped:?}");
+    assert!(
+        skipped
+            .iter()
+            .all(|entry| entry["reason"] == "name_collision")
+    );
+    let collide = skipped
+        .iter()
+        .find(|entry| entry["pluggy_id"] == "tx-collide-equity")
+        .expect("collision entry");
+    assert_eq!(collide["counterparty"], "Initial Capital");
+
     // The non-colliding row still imports; the sync does not abort.
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);

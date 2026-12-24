@@ -5,8 +5,10 @@
   import { clearToken } from '../lib/token';
   import type { Snippet } from 'svelte';
 
-  let { children, data }: { children: Snippet; data: { pluggyEnabled: boolean } } =
-    $props();
+  let {
+    children,
+    data,
+  }: { children: Snippet; data: { pluggyEnabled: boolean } } = $props();
 
   const isLogin = $derived(page.url.pathname === '/login');
 
