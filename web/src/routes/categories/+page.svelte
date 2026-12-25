@@ -100,14 +100,17 @@
   <title>Monip — categories</title>
 </svelte:head>
 
-<h1>Categories</h1>
+<h1 style="margin-bottom:4px">Categories</h1>
+<p class="muted" style="margin:0">
+  Delete clears a category from its transactions.
+</p>
 
 {#if loading}
   <p>Loading…</p>
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}
-  <form onsubmit={submit}>
+  <form class="card stack-form" onsubmit={submit}>
     <h2>{editingId !== null ? 'Edit category' : 'New category'}</h2>
     <label>
       Name
@@ -127,51 +130,59 @@
     <p class="error" role="alert">{actionError}</p>
   {/if}
 
-  <p class="muted">Deleting a category clears it from transactions.</p>
-
   {#if categories.length === 0}
     <p class="muted">No categories yet. Add your first category above.</p>
   {:else}
-    <table>
-      <thead>
-        <tr><th>Category</th><th>Actions</th></tr>
-      </thead>
-      <tbody>
-        {#each categories as category (category.id)}
-          <tr>
-            <td>{category.name}</td>
-            <td>
-              <button type="button" onclick={() => startEdit(category)}>
-                Edit
-              </button>
-              {#if confirmDeleteId === category.id}
-                <button
-                  type="button"
-                  class="danger"
-                  onclick={() => remove(category.id)}
-                >
-                  Confirm delete
+    <div class="card flush">
+      <table>
+        <thead>
+          <tr><th>Category</th><th>Actions</th></tr>
+        </thead>
+        <tbody>
+          {#each categories as category (category.id)}
+            <tr>
+              <td>{category.name}</td>
+              <td>
+                <button type="button" onclick={() => startEdit(category)}>
+                  Edit
                 </button>
-                <button type="button" onclick={() => (confirmDeleteId = null)}>
-                  Cancel
-                </button>
-              {:else}
-                <button
-                  type="button"
-                  onclick={() => (confirmDeleteId = category.id)}
-                >
-                  Delete
-                </button>
-              {/if}
-            </td>
-          </tr>
-        {/each}
-      </tbody>
-    </table>
+                {#if confirmDeleteId === category.id}
+                  <button
+                    type="button"
+                    class="danger"
+                    onclick={() => remove(category.id)}
+                  >
+                    Confirm delete
+                  </button>
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteId = null)}
+                  >
+                    Cancel
+                  </button>
+                {:else}
+                  <button
+                    type="button"
+                    onclick={() => (confirmDeleteId = category.id)}
+                  >
+                    Delete
+                  </button>
+                {/if}
+              </td>
+            </tr>
+          {/each}
+        </tbody>
+      </table>
+    </div>
   {/if}
 {/if}
 
 <style>
+  .stack-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
   .danger {
     border-color: var(--error);
     color: var(--error);
