@@ -30,6 +30,7 @@ vi.mock('../../lib/api', () => ({
     listAccounts: vi.fn(),
     listPluggyAccounts: vi.fn(),
     syncPluggy: vi.fn(),
+    getFeatures: vi.fn(),
   },
 }));
 
@@ -38,11 +39,18 @@ const listPluggyAccounts = api.listPluggyAccounts as unknown as ReturnType<
   typeof vi.fn
 >;
 const syncPluggy = api.syncPluggy as unknown as ReturnType<typeof vi.fn>;
+const getFeatures = api.getFeatures as unknown as ReturnType<typeof vi.fn>;
+
+const storedCredentials = {
+  client_id: 'cid',
+  client_secret: 's3cr3t',
+  item_id: 'item-1',
+};
 
 const walletAccounts = [
-  { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' },
-  { id: 3, name: 'Savings', kind: 'wallet' },
+  { id: 1, name: 'Wallet', kind: 'wallet', parent_account_id: null },
+  { id: 2, name: 'Padaria', kind: 'external', parent_account_id: null },
+  { id: 3, name: 'Savings', kind: 'wallet', parent_account_id: null },
 ];
 
 const pluggyAccounts = [
@@ -70,6 +78,7 @@ const emptyReport = {
   skipped_unsupported: 0,
   skipped_name_collision: 0,
   name_collisions: [],
+  skipped: [],
 };
 
 // happy-dom's :checked does not match a selected <option>, and Svelte's
@@ -90,9 +99,90 @@ async function readyPage() {
   return screen.findByRole('button', { name: 'Sync transactions' });
 }
 
+// A sync report with created/duplicated rows, one name collision, and one
+// skipped row per reason the page renders individually.
+const reportWithSkipped = {
+  ...emptyReport,
+  created: 2,
+  duplicates: 1,
+  skipped_pending: 1,
+  skipped_no_counterparty: 1,
+  name_collisions: [
+    {
+      name: 'Loja do Ze',
+      account_id: 1,
+      kind: 'wallet',
+      parent_account_id: null,
+    },
+  ],
+  skipped: [
+    {
+      pluggy_id: 'tx-pending',
+      provider_id: 'prov-pending',
+      date: '2026-01-10T15:00:00.000Z',
+      description: 'Scheduled payment',
+      amount_cents: -1000,
+      currency_code: 'BRL',
+      status: 'PENDING',
+      reason: 'pending',
+      counterparty: 'Landlord',
+    },
+    {
+      pluggy_id: 'tx-4',
+      provider_id: 'prov-4',
+      date: '2026-01-10T15:00:00.000Z',
+      description: 'Sem contraparte',
+      amount_cents: -500,
+      currency_code: 'BRL',
+      status: 'POSTED',
+      reason: 'no_counterparty',
+      counterparty: null,
+    },
+  ],
+};
+
+// Loads the page, picks the BANK Pluggy account and the given Monip
+// wallet, and waits until the sync button is enabled.
+async function pickBankAndWallet(walletValue: string) {
+  const submit = await readyPage();
+  await selectOption(
+    screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
+    'pluggy-bank-1',
+  );
+  await selectOption(
+    screen.getByLabelText(/Monip wallet/) as HTMLSelectElement,
+    walletValue,
+  );
+  await waitFor(() => {
+    expect((submit as HTMLButtonElement).disabled).toBe(false);
+  });
+  return submit;
+}
+
+async function fillCredentialForm(
+  clientId: string,
+  clientSecret: string,
+  itemId: string,
+) {
+  await fireEvent.input(screen.getByLabelText(/Client ID/), {
+    target: { value: clientId },
+  });
+  await fireEvent.input(screen.getByLabelText(/Client secret/), {
+    target: { value: clientSecret },
+  });
+  await fireEvent.input(screen.getByLabelText(/Item ID/), {
+    target: { value: itemId },
+  });
+}
+
 beforeEach(() => {
   vi.clearAllMocks();
   window.localStorage.setItem('monip:token', 'secret');
+  window.localStorage.setItem(
+    'monip:pluggy-credentials',
+    JSON.stringify(storedCredentials),
+  );
+  getFeatures.mockResolvedValue({ pluggy: true });
   listAccounts.mockResolvedValue(walletAccounts);
   listPluggyAccounts.mockResolvedValue(pluggyAccounts);
   syncPluggy.mockResolvedValue(emptyReport);
@@ -104,7 +194,6 @@ describe('pluggy +page sync report', () => {
   it('syncs the chosen bank account into the chosen wallet and shows the report', async () => {
     const submit = await readyPage();
     expect((submit as HTMLButtonElement).disabled).toBe(true);
-
     await selectOption(
       screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
       'pluggy-bank-1',
@@ -117,13 +206,7 @@ describe('pluggy +page sync report', () => {
       expect((submit as HTMLButtonElement).disabled).toBe(false);
     });
 
-    syncPluggy.mockResolvedValue({
-      ...emptyReport,
-      created: 2,
-      duplicates: 1,
-      skipped_pending: 1,
-      name_collisions: [{ name: 'Loja do Ze', account_id: 1, kind: 'wallet' }],
-    });
+    syncPluggy.mockResolvedValue(reportWithSkipped);
     await fireEvent.click(submit);
 
     await waitFor(() => {
@@ -131,9 +214,11 @@ describe('pluggy +page sync report', () => {
     });
     // Blank dates are omitted so the server applies its 90-day default.
     expect(syncPluggy.mock.calls[0]![0]).toEqual({
+      credentials: storedCredentials,
       wallet_account_id: 3,
       pluggy_account_id: 'pluggy-bank-1',
     });
+    expect(listPluggyAccounts).toHaveBeenCalledWith(storedCredentials);
 
     expect(
       await screen.findByRole('heading', { name: 'Sync report' }),
@@ -148,6 +233,16 @@ describe('pluggy +page sync report', () => {
       screen.getByText('Skipped (pending)').nextElementSibling?.textContent,
     ).toContain('1');
     expect(screen.getByText(/Loja do Ze/)).toBeTruthy();
+
+    // Skipped transactions are listed individually, with their reason.
+    expect(
+      await screen.findByRole('heading', { name: 'Skipped transactions' }),
+    ).toBeTruthy();
+    expect(screen.getByText('Scheduled payment')).toBeTruthy();
+    expect(screen.getByText('Landlord')).toBeTruthy();
+    expect(screen.getByText('Pending')).toBeTruthy();
+    expect(screen.getByText('Sem contraparte')).toBeTruthy();
+    expect(screen.getByText('No counterparty')).toBeTruthy();
   });
 });
 
@@ -172,15 +267,7 @@ describe('pluggy +page account selection', () => {
   });
 
   it('sends explicit dates when both are filled in', async () => {
-    const submit = await readyPage();
-    await selectOption(
-      screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
-      'pluggy-bank-1',
-    );
-    await selectOption(
-      screen.getByLabelText(/Monip wallet/) as HTMLSelectElement,
-      '1',
-    );
+    const submit = await pickBankAndWallet('1');
     await fireEvent.input(screen.getByLabelText(/From/), {
       target: { value: '2026-01-01' },
     });
@@ -193,6 +280,7 @@ describe('pluggy +page account selection', () => {
       expect(syncPluggy).toHaveBeenCalledTimes(1);
     });
     expect(syncPluggy.mock.calls[0]![0]).toEqual({
+      credentials: storedCredentials,
       wallet_account_id: 1,
       pluggy_account_id: 'pluggy-bank-1',
       date_from: '2026-01-01',
@@ -201,32 +289,99 @@ describe('pluggy +page account selection', () => {
   });
 });
 
-describe('pluggy +page errors', () => {
-  it('explains the missing configuration when Pluggy answers 422 on load', async () => {
-    listPluggyAccounts.mockRejectedValue(
-      new ApiError(422, 'pluggy is not configured'),
-    );
+describe('pluggy +page credential prompt', () => {
+  it('asks for credentials when none are stored and does not call Pluggy', async () => {
+    window.localStorage.removeItem('monip:pluggy-credentials');
     render(Page);
 
-    await waitFor(() => {
-      expect(screen.getByText(/Pluggy is not configured/)).toBeTruthy();
-    });
-    expect(screen.getByText(/MONIP_PLUGGY_CLIENT_ID/)).toBeTruthy();
+    expect(await screen.findByLabelText(/Client secret/)).toBeTruthy();
+    expect(screen.getByLabelText(/Client ID/)).toBeTruthy();
+    expect(screen.getByLabelText(/Item ID/)).toBeTruthy();
+    expect(listPluggyAccounts).not.toHaveBeenCalled();
     expect(
       screen.queryByRole('button', { name: 'Sync transactions' }),
     ).toBeNull();
   });
 
+  it('explains that Pluggy is not enabled on this server when the flag is off', async () => {
+    getFeatures.mockResolvedValue({ pluggy: false });
+    render(Page);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Pluggy is not enabled on this server/),
+      ).toBeTruthy();
+    });
+    expect(listPluggyAccounts).not.toHaveBeenCalled();
+  });
+});
+
+describe('pluggy +page credentials form', () => {
+  it('offers Change credentials when loading with stored credentials fails', async () => {
+    listPluggyAccounts.mockRejectedValue(
+      new ApiError(500, 'internal server error'),
+    );
+    render(Page);
+
+    const change = await screen.findByRole('button', {
+      name: 'Change credentials',
+    });
+    await fireEvent.click(change);
+
+    expect(await screen.findByLabelText(/Client secret/)).toBeTruthy();
+    expect(window.localStorage.getItem('monip:pluggy-credentials')).toBeNull();
+  });
+
+  it('does not save credentials that Pluggy rejects', async () => {
+    window.localStorage.removeItem('monip:pluggy-credentials');
+    listPluggyAccounts.mockRejectedValue(
+      new ApiError(422, 'pluggy rejected the credentials'),
+    );
+    render(Page);
+    await screen.findByLabelText(/Client secret/);
+    await fillCredentialForm('cid', 'wrong', 'item-1');
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Save credentials' }),
+    );
+
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('rejected the credentials');
+    expect(listPluggyAccounts).toHaveBeenCalledWith({
+      client_id: 'cid',
+      client_secret: 'wrong',
+      item_id: 'item-1',
+    });
+    expect(window.localStorage.getItem('monip:pluggy-credentials')).toBeNull();
+    expect(screen.getByLabelText(/Client secret/)).toBeTruthy();
+  });
+
+  it('saves credentials Pluggy accepts and shows the sync form', async () => {
+    window.localStorage.removeItem('monip:pluggy-credentials');
+    render(Page);
+    await screen.findByLabelText(/Client secret/);
+    await fillCredentialForm(
+      storedCredentials.client_id,
+      storedCredentials.client_secret,
+      storedCredentials.item_id,
+    );
+    await fireEvent.click(
+      screen.getByRole('button', { name: 'Save credentials' }),
+    );
+
+    expect(
+      await screen.findByRole('button', { name: 'Sync transactions' }),
+    ).toBeTruthy();
+    expect(
+      JSON.parse(
+        window.localStorage.getItem('monip:pluggy-credentials') ?? 'null',
+      ),
+    ).toEqual(storedCredentials);
+  });
+});
+
+describe('pluggy +page sync errors', () => {
   it('shows the sync error and keeps the form when syncing fails', async () => {
-    const submit = await readyPage();
-    await selectOption(
-      screen.getByLabelText(/Pluggy account/) as HTMLSelectElement,
-      'pluggy-bank-1',
-    );
-    await selectOption(
-      screen.getByLabelText(/Monip wallet/) as HTMLSelectElement,
-      '1',
-    );
+    const submit = await pickBankAndWallet('1');
     syncPluggy.mockRejectedValue(
       new Error('pluggy sync failed: upstream error: boom'),
     );

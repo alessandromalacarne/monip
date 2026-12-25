@@ -1,9 +1,11 @@
-export type AccountKind = 'wallet' | 'external' | 'equity';
+export type AccountKind = 'wallet' | 'savings' | 'external' | 'equity';
 
 export interface Account {
   id: number;
   name: string;
   kind: AccountKind;
+  /** Wallet a savings account lives inside; null for other kinds. */
+  parent_account_id: number | null;
 }
 
 export interface Category {
@@ -14,6 +16,7 @@ export interface Category {
 export interface AccountPayload {
   name: string;
   kind: AccountKind;
+  parent_account_id?: number | null;
 }
 
 export interface CategoryPayload {
@@ -73,7 +76,18 @@ export interface PluggyAccount {
   currencyCode: string | null;
 }
 
+export interface PluggyCredentials {
+  client_id: string;
+  client_secret: string;
+  item_id: string;
+}
+
+export interface Features {
+  pluggy: boolean;
+}
+
 export interface SyncPayload {
+  credentials: PluggyCredentials;
   wallet_account_id: number;
   pluggy_account_id: string;
   date_from?: string;
@@ -86,6 +100,27 @@ export interface NameCollision {
   kind: string;
 }
 
+export type SkippedReason =
+  | 'pending'
+  | 'unknown_status'
+  | 'unsupported_amount'
+  | 'invalid_date'
+  | 'no_counterparty'
+  | 'name_collision'
+  | 'sign_mismatch';
+
+export interface SkippedTransaction {
+  pluggy_id: string;
+  provider_id: string | null;
+  date: string;
+  description: string;
+  amount_cents: number | null;
+  currency_code: string | null;
+  status: string | null;
+  reason: SkippedReason;
+  counterparty: string | null;
+}
+
 export interface SyncReport {
   created: number;
   duplicates: number;
@@ -94,4 +129,5 @@ export interface SyncReport {
   skipped_unsupported: number;
   skipped_name_collision: number;
   name_collisions: NameCollision[];
+  skipped: SkippedTransaction[];
 }

@@ -5,6 +5,8 @@ use serde::{Deserialize, Serialize};
 pub enum PluggyError {
     #[error("pluggy upstream error: {0}")]
     Upstream(String),
+    #[error("pluggy rejected the credentials")]
+    CredentialsRejected,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -61,15 +63,61 @@ pub struct PluggyTransaction {
     pub merchant: Option<Merchant>,
 }
 
+/// Pluggy credentials supplied by the client per request.
+///
+/// The server never stores these: they arrive in the request body, are used
+/// for the upstream calls of that request only, and must never be logged or
+/// echoed back.
+#[derive(Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PluggyCredentials {
+    pub client_id: String,
+    pub client_secret: String,
+    pub item_id: String,
+}
+
+impl std::fmt::Debug for PluggyCredentials {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PluggyCredentials")
+            .field("client_id", &self.client_id)
+            .field("client_secret", &"[redacted]")
+            .field("item_id", &self.item_id)
+            .finish()
+    }
+}
+
+impl PluggyCredentials {
+    /// Trims every field and rejects empty ones.
+    pub fn validated(&self) -> Result<Self, String> {
+        let trimmed = |name: &str, value: &str| -> Result<String, String> {
+            let value = value.trim();
+            if value.is_empty() {
+                Err(format!("pluggy {name} must not be empty"))
+            } else {
+                Ok(value.to_string())
+            }
+        };
+        Ok(Self {
+            client_id: trimmed("client_id", &self.client_id)?,
+            client_secret: trimmed("client_secret", &self.client_secret)?,
+            item_id: trimmed("item_id", &self.item_id)?,
+        })
+    }
+}
+
 /// Read-only view of a Pluggy item: accounts and transactions.
 ///
 /// `HttpPluggyClient` is the production implementation; tests substitute a
 /// fake. Implementations must not expose the configured credentials.
 #[async_trait]
 pub trait PluggyApi: Send + Sync {
-    async fn accounts(&self, item_id: &str) -> Result<Vec<PluggyAccount>, PluggyError>;
+    async fn accounts(
+        &self,
+        credentials: &PluggyCredentials,
+    ) -> Result<Vec<PluggyAccount>, PluggyError>;
     async fn transactions(
         &self,
+        credentials: &PluggyCredentials,
         account_id: &str,
         date_from: &str,
         date_to: &str,

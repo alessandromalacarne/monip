@@ -5,7 +5,10 @@
   import { clearToken } from '../lib/token';
   import type { Snippet } from 'svelte';
 
-  let { children }: { children: Snippet } = $props();
+  let {
+    children,
+    data,
+  }: { children: Snippet; data: { pluggyEnabled: boolean } } = $props();
 
   const isLogin = $derived(page.url.pathname === '/login');
 
@@ -37,12 +40,14 @@
       >
         Operation
       </a>
-      <a
-        href="/pluggy"
-        aria-current={page.url.pathname === '/pluggy' ? 'page' : undefined}
-      >
-        Pluggy
-      </a>
+      {#if data.pluggyEnabled}
+        <a
+          href="/pluggy"
+          aria-current={page.url.pathname === '/pluggy' ? 'page' : undefined}
+        >
+          Pluggy
+        </a>
+      {/if}
       <a
         href="/accounts"
         aria-current={page.url.pathname === '/accounts' ? 'page' : undefined}

@@ -6,17 +6,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::account::{Account, AccountKind};
 use crate::error::StoreError;
-use crate::pluggy::{PluggyAccount, PluggyApi, PluggyError, PluggyTransaction};
+use crate::pluggy::{PluggyAccount, PluggyApi, PluggyCredentials, PluggyError, PluggyTransaction};
 use crate::transaction::{NewLeg, NewTransaction, Transaction};
 
 mod http;
 mod mapping;
+mod rules;
 
 pub use http::router;
 
 use mapping::{
-    counterparty_name, description_for, external_id, pluggy_date, supported_amount_cents,
+    amount_to_cents, clean_text, description_for, external_id, pluggy_date, supported_amount_cents,
 };
+use rules::{ImportTarget, import_target, target_name};
 
 const SOURCE: &str = "pluggy";
 const DEFAULT_WINDOW_DAYS: i64 = 90;
@@ -33,7 +35,11 @@ pub enum SyncError {
 
 impl From<PluggyError> for SyncError {
     fn from(value: PluggyError) -> Self {
-        Self::Upstream(value.to_string())
+        match &value {
+            // The caller's own credentials were rejected: their fix, not a 500.
+            PluggyError::CredentialsRejected => Self::Invalid(value.to_string()),
+            PluggyError::Upstream(_) => Self::Upstream(value.to_string()),
+        }
     }
 }
 
@@ -46,11 +52,50 @@ pub struct SyncReport {
     pub skipped_unsupported: usize,
     pub skipped_name_collision: usize,
     pub name_collisions: Vec<NameCollision>,
+    /// Every skipped transaction, in fetch order, with the reason it was
+    /// skipped. The `skipped_*` counters above are the per-reason totals
+    /// of this list (`unsupported_*` reasons all roll up into
+    /// `skipped_unsupported`).
+    pub skipped: Vec<SkippedTransaction>,
 }
 
-/// A counterparty name that is already used by a non-external account.
-/// Such rows are skipped (and counted in `skipped_name_collision`) so
-/// the sync can report exactly which existing account blocked them.
+/// Why a Pluggy transaction was not imported.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SkippedReason {
+    Pending,
+    UnknownStatus,
+    UnsupportedAmount,
+    InvalidDate,
+    NoCounterparty,
+    NameCollision,
+    SignMismatch,
+}
+
+/// One Pluggy transaction that sync did not import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedTransaction {
+    /// Pluggy's transaction id (`PluggyTransaction::id`).
+    pub pluggy_id: String,
+    pub provider_id: Option<String>,
+    /// The date exactly as Pluggy returned it (not converted).
+    pub date: String,
+    pub description: String,
+    /// Pluggy amount in cents when it converts exactly, regardless of
+    /// currency or zero; `None` for fractional/non-finite amounts.
+    pub amount_cents: Option<i64>,
+    pub currency_code: Option<String>,
+    pub status: Option<String>,
+    pub reason: SkippedReason,
+    /// Counterparty name when one could be derived from the transaction.
+    pub counterparty: Option<String>,
+}
+
+/// A target name that is already used by an account that is not the
+/// import target (a non-external account for external targets, or a
+/// savings bucket of another wallet). Such rows are skipped (and
+/// counted in `skipped_name_collision`) so the sync can report
+/// exactly which existing account blocked them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NameCollision {
     pub name: String,
@@ -82,6 +127,7 @@ pub trait ImportSession: Send {
         &mut self,
         name: &str,
         kind: AccountKind,
+        parent_account_id: Option<i64>,
     ) -> Result<Account, StoreError>;
     async fn create_imported_transaction(
         &mut self,
@@ -97,7 +143,7 @@ pub trait ImportSession: Send {
 /// re-list (and re-scan) the accounts for each one. Accounts created
 /// during the sync are inserted into the snapshot.
 struct ExternalAccounts {
-    by_name: HashMap<String, ExternalLookup>,
+    by_name: HashMap<String, Account>,
 }
 
 impl ExternalAccounts {
@@ -106,7 +152,7 @@ impl ExternalAccounts {
         Ok(Self {
             by_name: all
                 .into_iter()
-                .map(|account| (account.name.clone(), lookup_for(account)))
+                .map(|account| (account.name.clone(), account))
                 .collect(),
         })
     }
@@ -114,53 +160,66 @@ impl ExternalAccounts {
     async fn find_or_create(
         &mut self,
         session: &mut dyn ImportSession,
-        name: &str,
+        target: &ImportTarget,
+        wallet_account_id: i64,
     ) -> Result<ExternalLookup, SyncError> {
-        if let Some(lookup) = self.by_name.get(name) {
-            return Ok(lookup.clone());
+        let name = target.name();
+        if let Some(account) = self.by_name.get(name) {
+            return Ok(match target {
+                ImportTarget::External(_) => lookup_for(account.clone()),
+                ImportTarget::Savings(_) => savings_lookup_for(account.clone(), wallet_account_id),
+            });
         }
-        let account = session.create_account(name, AccountKind::External).await?;
+        let (kind, parent_account_id) = match target {
+            ImportTarget::External(_) => (AccountKind::External, None),
+            ImportTarget::Savings(_) => (AccountKind::Savings, Some(wallet_account_id)),
+        };
+        let account = session
+            .create_account(name, kind, parent_account_id)
+            .await?;
         let lookup = ExternalLookup::External(account.id);
-        self.by_name.insert(name.to_string(), lookup.clone());
+        self.by_name.insert(name.to_string(), account);
         Ok(lookup)
     }
 }
 
 /// Synchronizes transactions from one Pluggy item into the ledger.
 ///
-/// The Pluggy account is chosen per call and mapped to a Monip wallet by the
-/// caller (`wallet_account_id`); there is no persisted account mapping yet.
+/// Credentials and the Pluggy account are chosen per call: the item comes
+/// from the caller's `PluggyCredentials`, and the account is mapped to a
+/// Monip wallet by the caller (`wallet_account_id`); there is no persisted
+/// account mapping yet.
 pub struct PluggySync {
     client: Arc<dyn PluggyApi>,
-    item_id: String,
     store: Arc<dyn ImportStore>,
 }
 
 impl PluggySync {
-    pub fn new(client: Arc<dyn PluggyApi>, item_id: String, store: Arc<dyn ImportStore>) -> Self {
-        Self {
-            client,
-            item_id,
-            store,
-        }
+    pub fn new(client: Arc<dyn PluggyApi>, store: Arc<dyn ImportStore>) -> Self {
+        Self { client, store }
     }
 
-    pub async fn list_accounts(&self) -> Result<Vec<PluggyAccount>, SyncError> {
-        Ok(self.client.accounts(&self.item_id).await?)
+    pub async fn list_accounts(
+        &self,
+        credentials: &PluggyCredentials,
+    ) -> Result<Vec<PluggyAccount>, SyncError> {
+        Ok(self.client.accounts(credentials).await?)
     }
 
     pub async fn sync(
         &self,
+        credentials: &PluggyCredentials,
         wallet_account_id: i64,
         pluggy_account_id: &str,
         date_from: &str,
         date_to: &str,
     ) -> Result<SyncReport, SyncError> {
-        self.pluggy_bank_account(pluggy_account_id).await?;
+        self.pluggy_bank_account(credentials, pluggy_account_id)
+            .await?;
 
         let fetched = self
             .client
-            .transactions(pluggy_account_id, date_from, date_to)
+            .transactions(credentials, pluggy_account_id, date_from, date_to)
             .await?;
 
         // One transaction for the whole import: the snapshot is loaded
@@ -210,11 +269,12 @@ impl PluggySync {
 
     async fn pluggy_bank_account(
         &self,
+        credentials: &PluggyCredentials,
         pluggy_account_id: &str,
     ) -> Result<PluggyAccount, SyncError> {
         let pluggy_account = self
             .client
-            .accounts(&self.item_id)
+            .accounts(credentials)
             .await?
             .into_iter()
             .find(|account| account.id == pluggy_account_id)
@@ -246,24 +306,27 @@ impl PluggySync {
         wallet_account_id: i64,
         tx: &PluggyTransaction,
     ) -> Result<(), SyncError> {
-        let Some((amount_cents, date, counterparty)) = classify(report, tx) else {
+        let Some((amount_cents, date, target)) = classify(report, tx) else {
             return Ok(());
         };
-
-        let external_account_id = match externals.find_or_create(session, &counterparty).await? {
+        let target_account_id = match externals
+            .find_or_create(session, &target, wallet_account_id)
+            .await?
+        {
             ExternalLookup::External(id) => id,
             ExternalLookup::Collision(collision) => {
-                record_collision(report, collision);
+                record_skip(report, tx, SkippedReason::NameCollision);
+                record_collision_name(report, collision);
                 return Ok(());
             }
         };
         let new = new_imported_transaction(
             wallet_account_id,
-            external_account_id,
+            target_account_id,
             date,
             amount_cents,
             tx,
-            &counterparty,
+            target.name(),
         );
         match session
             .create_imported_transaction(SOURCE, &external_id(tx), new)
@@ -276,40 +339,80 @@ impl PluggySync {
     }
 }
 
-/// Classifies one fetched transaction: `Some((amount_cents, date,
-/// counterparty))` when it is importable, `None` (with the matching skip
-/// counter bumped) when it is not.
-fn classify(report: &mut SyncReport, tx: &PluggyTransaction) -> Option<(i64, String, String)> {
-    match tx.status.as_deref() {
-        Some("POSTED") => {}
-        Some("PENDING") => {
-            report.skipped_pending += 1;
+/// Classifies one fetched transaction and returns its importable values.
+fn classify(
+    report: &mut SyncReport,
+    tx: &PluggyTransaction,
+) -> Option<(i64, String, ImportTarget)> {
+    if !posted_or_record_skip(report, tx) {
+        return None;
+    }
+    let Some(amount_cents) = supported_amount_cents(tx) else {
+        record_skip(report, tx, SkippedReason::UnsupportedAmount);
+        return None;
+    };
+    let Some(date) = pluggy_date(&tx.date) else {
+        record_skip(report, tx, SkippedReason::InvalidDate);
+        return None;
+    };
+    let target = match import_target(tx) {
+        Ok(Some(target)) => target,
+        Ok(None) => {
+            record_skip(report, tx, SkippedReason::NoCounterparty);
             return None;
+        }
+        Err(()) => {
+            record_skip(report, tx, SkippedReason::SignMismatch);
+            return None;
+        }
+    };
+    Some((amount_cents, date, target))
+}
+
+/// True when the row is `POSTED`; otherwise records why it is not
+/// importable yet (pending) or never will be under this status.
+fn posted_or_record_skip(report: &mut SyncReport, tx: &PluggyTransaction) -> bool {
+    match tx.status.as_deref() {
+        Some("POSTED") => true,
+        Some("PENDING") => {
+            record_skip(report, tx, SkippedReason::Pending);
+            false
         }
         // Missing or unknown statuses cannot be classified as
         // pending: they will not necessarily post later.
         _ => {
-            report.skipped_unsupported += 1;
-            return None;
+            record_skip(report, tx, SkippedReason::UnknownStatus);
+            false
         }
     }
-    let Some(amount_cents) = supported_amount_cents(tx) else {
-        report.skipped_unsupported += 1;
-        return None;
-    };
-    let Some(date) = pluggy_date(&tx.date) else {
-        report.skipped_unsupported += 1;
-        return None;
-    };
-    let Some(counterparty) = counterparty_name(tx) else {
-        report.skipped_no_counterparty += 1;
-        return None;
-    };
-    Some((amount_cents, date, counterparty))
 }
 
-fn record_collision(report: &mut SyncReport, collision: NameCollision) {
-    report.skipped_name_collision += 1;
+/// Counts and records one skipped transaction. This is the single place
+/// that touches the `skipped_*` counters, so they always match `skipped`.
+fn record_skip(report: &mut SyncReport, tx: &PluggyTransaction, reason: SkippedReason) {
+    match reason {
+        SkippedReason::Pending => report.skipped_pending += 1,
+        SkippedReason::UnknownStatus
+        | SkippedReason::UnsupportedAmount
+        | SkippedReason::InvalidDate
+        | SkippedReason::SignMismatch => report.skipped_unsupported += 1,
+        SkippedReason::NoCounterparty => report.skipped_no_counterparty += 1,
+        SkippedReason::NameCollision => report.skipped_name_collision += 1,
+    }
+    report.skipped.push(SkippedTransaction {
+        pluggy_id: tx.id.clone(),
+        provider_id: tx.provider_id.clone(),
+        date: tx.date.clone(),
+        description: clean_text(&tx.description),
+        amount_cents: amount_to_cents(tx.amount),
+        currency_code: tx.currency_code.clone(),
+        status: tx.status.clone(),
+        reason,
+        counterparty: target_name(tx),
+    });
+}
+
+fn record_collision_name(report: &mut SyncReport, collision: NameCollision) {
     if !report
         .name_collisions
         .iter()
@@ -341,6 +444,19 @@ fn new_imported_transaction(
                 amount_cents: -amount_cents,
             },
         ],
+    }
+}
+
+fn savings_lookup_for(account: Account, wallet_account_id: i64) -> ExternalLookup {
+    if account.kind == AccountKind::Savings && account.parent_account_id == Some(wallet_account_id)
+    {
+        ExternalLookup::External(account.id)
+    } else {
+        ExternalLookup::Collision(NameCollision {
+            name: account.name.clone(),
+            account_id: account.id,
+            kind: account.kind.as_str().to_string(),
+        })
     }
 }
 

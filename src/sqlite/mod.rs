@@ -8,6 +8,7 @@ use crate::error::StoreError;
 
 mod accounts;
 mod categories;
+#[cfg(feature = "pluggy")]
 mod sync;
 mod transactions;
 
@@ -59,10 +60,12 @@ async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let transactions = table_columns(pool, "transactions").await?;
     let legs = table_columns(pool, "legs").await?;
+    let accounts = table_columns(pool, "accounts").await?;
     let shape_ok = transactions.iter().any(|c| c == "category_id")
         && transactions.iter().any(|c| c == "source")
         && transactions.iter().any(|c| c == "external_id")
-        && !legs.iter().any(|c| c == "category_id");
+        && !legs.iter().any(|c| c == "category_id")
+        && accounts.iter().any(|c| c == "parent_account_id");
     if shape_ok {
         Ok(())
     } else {

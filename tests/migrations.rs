@@ -106,7 +106,13 @@ async fn fresh_database_is_migrated_to_the_latest_version_once() {
     drop(store);
 
     let pool = pool_for(&path).await;
-    assert_eq!(applied_versions(&pool).await, vec![1, 2]);
+    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3]);
+    assert!(
+        columns(&pool, "accounts")
+            .await
+            .iter()
+            .any(|c| c == "parent_account_id")
+    );
     let tx_columns = columns(&pool, "transactions").await;
     for expected in ["category_id", "source", "external_id"] {
         assert!(tx_columns.iter().any(|c| c == expected), "{tx_columns:?}");
@@ -147,13 +153,90 @@ async fn untracked_master_shape_database_upgrades_in_place() {
     drop(store);
 
     let pool = pool_for(&path).await;
-    assert_eq!(applied_versions(&pool).await, vec![1, 2]);
+    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3]);
     assert!(
         columns(&pool, "transactions")
             .await
             .iter()
             .any(|c| c == "source")
     );
+    pool.close().await;
+    let _ = std::fs::remove_file(&path);
+}
+
+/// Seeds the pre-v2 (master) schema with one wallet, one external
+/// account, and a transaction whose legs reference both.
+async fn seed_master_shape_with_legs(pool: &SqlitePool) {
+    sqlx::raw_sql(MASTER_BASELINE)
+        .execute(pool)
+        .await
+        .expect("baseline");
+    sqlx::query(
+        "INSERT INTO accounts (name, kind, created_at) VALUES ('Old Wallet', 'wallet', 'now'), ('Padaria', 'external', 'now')",
+    )
+    .execute(pool)
+    .await
+    .expect("seed accounts");
+    sqlx::query(
+        "INSERT INTO transactions (id, date, description, created_at, updated_at) \
+         VALUES (1, '2026-01-10', 'Bread', 'now', 'now')",
+    )
+    .execute(pool)
+    .await
+    .expect("seed transaction");
+    sqlx::query(
+        "INSERT INTO legs (transaction_id, account_id, amount_cents) VALUES (1, 1, -500), (1, 2, 500)",
+    )
+    .execute(pool)
+    .await
+    .expect("seed legs");
+}
+
+/// The savings migration rebuilds `accounts` while `legs` rows
+/// reference it: the upgrade must keep those rows and leave a working
+/// self-reference for savings parents.
+#[tokio::test]
+async fn master_shape_database_with_legs_upgrades_in_place() {
+    let path = db_path("master-shape-legs");
+    let pool = pool_for(&path).await;
+    seed_master_shape_with_legs(&pool).await;
+    pool.close().await;
+
+    let store = SqliteStore::connect(&url(&path))
+        .await
+        .expect("master-shape db with legs upgrades without recreation");
+    let accounts = store.list_accounts().await.expect("list accounts");
+    assert_eq!(accounts.len(), 2, "{accounts:?}");
+    let wallet_id = accounts
+        .iter()
+        .find(|a| a.name == "Old Wallet")
+        .expect("wallet survives")
+        .id;
+    assert!(accounts.iter().all(|a| a.parent_account_id.is_none()));
+
+    // The rebuilt table accepts a savings bucket parented on the wallet
+    // and rejects one without a parent (the CHECK survived the rebuild).
+    let savings = store
+        .create_account("Cofrinho", AccountKind::Savings, Some(wallet_id))
+        .await
+        .expect("create savings after migration");
+    assert_eq!(savings.parent_account_id, Some(wallet_id));
+    assert!(
+        store
+            .create_account("Orphan", AccountKind::Savings, None)
+            .await
+            .is_err()
+    );
+
+    let txs = monip::transaction::TransactionStore::list_transactions(&store)
+        .await
+        .expect("list transactions");
+    assert_eq!(txs.len(), 1);
+    assert_eq!(txs[0].legs.len(), 2);
+    drop(store);
+
+    let pool = pool_for(&path).await;
+    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3]);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }

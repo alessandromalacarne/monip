@@ -175,4 +175,5 @@ pub fn legs_json(pairs: &[(i64, i64)]) -> Vec<Value> {
         .collect()
 }
 
+#[cfg(feature = "pluggy")]
 pub mod pluggy;

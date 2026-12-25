@@ -29,8 +29,9 @@ impl ImportSession for SqliteImportSession<'_> {
         &mut self,
         name: &str,
         kind: AccountKind,
+        parent_account_id: Option<i64>,
     ) -> Result<Account, StoreError> {
-        create_account_on(&mut self.tx, name, kind).await
+        create_account_on(&mut self.tx, name, kind, parent_account_id).await
     }
 
     async fn create_imported_transaction(

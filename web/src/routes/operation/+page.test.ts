@@ -42,8 +42,8 @@ const createTransaction = api.createTransaction as unknown as ReturnType<
 >;
 
 const twoAccounts = [
-  { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' },
+  { id: 1, name: 'Wallet', kind: 'wallet', parent_account_id: null },
+  { id: 2, name: 'Padaria', kind: 'external', parent_account_id: null },
 ];
 
 beforeEach(() => {

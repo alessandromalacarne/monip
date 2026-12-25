@@ -1,9 +1,11 @@
+#![cfg(feature = "pluggy")]
+
 mod common;
 
 use std::sync::Arc;
 
 use axum::http::{Method, StatusCode};
-use common::pluggy::{Api, MP_ACCOUNT, fake_pluggy, party, payment, tx};
+use common::pluggy::{Api, MP_ACCOUNT, credentials_json, fake_pluggy, party, payment, tx};
 use monip::account::AccountStore;
 use monip::pluggy::{PaymentData, PluggyAccount, PluggyTransaction};
 use monip::sqlite::SqliteStore;
@@ -186,6 +188,7 @@ async fn sync_rejects_invalid_dates_and_empty_account() {
     };
 
     let (status, _) = post(json!({
+        "credentials": credentials_json(),
         "wallet_account_id": wallet_id,
         "pluggy_account_id": MP_ACCOUNT,
         "date_from": "2026-13-01",
@@ -195,6 +198,7 @@ async fn sync_rejects_invalid_dates_and_empty_account() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     let (status, _) = post(json!({
+        "credentials": credentials_json(),
         "wallet_account_id": wallet_id,
         "pluggy_account_id": MP_ACCOUNT,
         "date_from": "2026-01-01",
@@ -225,6 +229,7 @@ async fn sync_defaults_single_bound_windows() {
     // Only date_to given: date_from defaults to the start of the inclusive
     // 90-day window ending at date_to.
     let (status, body) = post(json!({
+        "credentials": credentials_json(),
         "wallet_account_id": wallet_id,
         "pluggy_account_id": MP_ACCOUNT,
         "date_to": "2026-03-31",
@@ -243,6 +248,7 @@ async fn sync_defaults_single_bound_windows() {
     // Only date_from given: date_to defaults to today at fixed -03:00.
     let today = today_at_minus_three();
     let (status, body) = post(json!({
+        "credentials": credentials_json(),
         "wallet_account_id": wallet_id,
         "pluggy_account_id": MP_ACCOUNT,
         "date_from": "2026-01-01",
@@ -293,11 +299,11 @@ async fn concurrent_imports_of_same_external_id_count_duplicates_not_errors() {
     let url = format!("sqlite://{}", path.display());
     let store = Arc::new(SqliteStore::connect(&url).await.expect("connect file db"));
     let wallet = store
-        .create_account("Mercado Pago", monip::account::AccountKind::Wallet)
+        .create_account("Mercado Pago", monip::account::AccountKind::Wallet, None)
         .await
         .expect("wallet");
     let external = store
-        .create_account("Padaria", monip::account::AccountKind::External)
+        .create_account("Padaria", monip::account::AccountKind::External, None)
         .await
         .expect("external");
 
@@ -395,6 +401,20 @@ async fn sync_skips_and_reports_counterparty_name_collisions() {
     assert_eq!(collisions[1]["name"], "Initial Capital");
     assert_eq!(collisions[1]["account_id"], equity_id);
     assert_eq!(collisions[1]["kind"], "equity");
+
+    // Each colliding transaction also appears in `skipped` with its reason.
+    let skipped = body["skipped"].as_array().expect("skipped array");
+    assert_eq!(skipped.len(), 3, "{skipped:?}");
+    assert!(
+        skipped
+            .iter()
+            .all(|entry| entry["reason"] == "name_collision")
+    );
+    let collide = skipped
+        .iter()
+        .find(|entry| entry["pluggy_id"] == "tx-collide-equity")
+        .expect("collision entry");
+    assert_eq!(collide["counterparty"], "Initial Capital");
 
     // The non-colliding row still imports; the sync does not abort.
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;

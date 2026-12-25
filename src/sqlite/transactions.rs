@@ -352,12 +352,13 @@ impl TransactionStore for SqliteStore {
         from: Option<&str>,
         to: Option<&str>,
     ) -> Result<Vec<(i64, i64)>, StoreError> {
-        // Wallet impact: only legs on wallet accounts move net worth, so a
-        // category total is the sum of those legs (0 for internal moves and
+        // Wallet impact: only legs on owned accounts (wallets and the
+        // savings buckets inside them) move net worth, so a category
+        // total is the sum of those legs (0 for internal moves and
         // external-to-external transactions, which still get a row).
         let rows = sqlx::query(
             "SELECT t.category_id AS category_id,
-                    COALESCE(SUM(CASE WHEN a.kind = 'wallet' THEN l.amount_cents END), 0) AS total
+                    COALESCE(SUM(CASE WHEN a.kind IN ('wallet', 'savings') THEN l.amount_cents END), 0) AS total
              FROM transactions t
              LEFT JOIN legs l ON l.transaction_id = t.id
              LEFT JOIN accounts a ON a.id = l.account_id

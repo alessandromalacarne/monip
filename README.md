@@ -24,10 +24,7 @@ Requires these environment variables (only the first is mandatory):
 | `MONIP_BIND`                | no       | `127.0.0.1:3000`         | Listen address                                   |
 | `MONIP_DATABASE_URL`        | no       | `sqlite://monip.db`      | SQLite database URL                              |
 | `MONIP_WEB_DIR`             | no       | `web/dist`               | Built web UI directory                           |
-| `MONIP_PLUGGY_CLIENT_ID`    | no       | —                        | Pluggy app client id (Pluggy sync, all-or-nothing) |
-| `MONIP_PLUGGY_CLIENT_SECRET`| no       | —                        | Pluggy app client secret (expires after 180 days; rotate in the dashboard) |
-| `MONIP_PLUGGY_ITEM_ID`      | no       | —                        | Pluggy item (connection) id to sync              |
-| `MONIP_PLUGGY_BASE_URL`     | no       | `https://api.pluggy.ai`  | Pluggy API base URL                              |
+| `MONIP_PLUGGY_BASE_URL`     | no       | `https://api.pluggy.ai`  | Pluggy API base URL (server-side only; Pluggy credentials are supplied by the client per request — see Pluggy sync) |
 
 The server refuses to start without a non-empty `MONIP_TOKEN`. The SQLite
 file is created if missing, and the versioned migrations in `migrations/`
@@ -73,9 +70,10 @@ and deleting a category clears it from transactions. The Pluggy page
 (`/pluggy`) syncs bank transactions: pick a Pluggy `BANK` account in BRL
 and the Monip wallet to import into, optionally set From/To dates
 (blank keeps the server's 90-day default), and it shows the sync report
-(created, duplicates, skips, and any name collisions). When Pluggy is
-not configured the page explains which `MONIP_PLUGGY_*` variables to set
-instead of showing the raw `422`.
+(created, duplicates, skips, and any name collisions). The page first
+asks for Pluggy credentials (kept in browser storage); builds without
+the `pluggy` feature hide the nav link and the page explains that
+Pluggy is not enabled.
 
 ## Checks
 
@@ -119,7 +117,10 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
 ## API sketch
 
 - `GET/POST /api/accounts`, `GET/PUT/DELETE /api/accounts/{id}` —
-  `kind` is `wallet`, `external`, or `equity`. Names are unique
+  `kind` is `wallet`, `savings`, `external`, or `equity`. A `savings`
+  account is a bucket inside a wallet and must carry
+  `parent_account_id` of an existing wallet; other kinds must not
+  carry one. Names are unique
   (case-sensitively: `Food` and `food` can coexist). Deleting an account
   used by a transaction returns `409`.
 - `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/{id}` —
@@ -130,31 +131,41 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
   carries the transaction's `category_id` (`<id>|null`). `PUT` fully
   replaces date, description, category, and legs (leg ids change).
 - `GET /api/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD` — account balances
-  and `net_worth_cents` (wallet accounts only) are all-time;
-  `from`/`to` filter only `category_totals`, which sum the wallet-account
-  legs of each category's transactions (wallet impact: spending appears
-  negative, income positive, own-account moves zero).
-- `GET /api/pluggy/accounts` and `POST /api/pluggy/sync` — Pluggy import
-  (see below). Both return `422` when none of the `MONIP_PLUGGY_*`
-  variables is set; setting only some of them makes the server refuse
-  to start.
+  and `net_worth_cents` (wallet and savings accounts only) are all-time;
+  `from`/`to` filter only `category_totals`, which sum the wallet- and
+  savings-account legs of each category's transactions (wallet impact:
+  spending appears negative, income positive, own-account moves zero).
+- `POST /api/pluggy/accounts` and `POST /api/pluggy/sync` — Pluggy import
+  (see below), only in builds compiled with the `pluggy` feature.
+- `GET /api/features` — `{ "pluggy": true|false }`, whether this build
+  includes Pluggy; the web UI hides the Pluggy page when it is `false`.
 
 ### Pluggy sync
 
-With the three `MONIP_PLUGGY_*` variables set, Monip can import
-transactions from a Pluggy connection. For personal use, the free path is
+Pluggy is gated by the Rust `pluggy` cargo feature (enabled by default):
+build with `cargo build --no-default-features` to ship a server without
+the Pluggy endpoints at all. In a build that includes it, Monip can import
+transactions from a Pluggy connection. The server holds no Pluggy
+credentials: the client sends its app `client_id`, `client_secret` and
+connection `item_id` in the `credentials` field of each request, keeps
+them in browser storage, and the server uses them only for that
+request's upstream calls. For personal use, the free path is
 [Meu Pluggy](https://meu.pluggy.ai): authorize Mercado Pago there, then in
 the Pluggy dashboard (`Applications → your app → Demo`) connect the
 `MeuPluggy` connector once and copy the resulting item id; use your app's
-client id/secret. The authorization lasts one year and must be renewed in
+client id/secret (the secret expires after 180 days; rotate it in the
+dashboard). The authorization lasts one year and must be renewed in
 the dashboard — a renewal may give the connection a new item id, which
-means updating `MONIP_PLUGGY_ITEM_ID` (already-imported transactions are
-not re-imported; dedup uses the institution's `providerId` when present).
+means entering the new item id on the Pluggy page (already-imported
+transactions are not re-imported; dedup uses the institution's
+`providerId` when present).
 
 ```
-GET  /api/pluggy/accounts   — Pluggy accounts of the configured item,
-                              with their Pluggy ids and types
+POST /api/pluggy/accounts {
+  "credentials": { "client_id": "...", "client_secret": "...", "item_id": "..." }
+}                            — Pluggy accounts of the item, with their Pluggy ids and types
 POST /api/pluggy/sync {
+  "credentials": { "client_id": "...", "client_secret": "...", "item_id": "..." },
   "wallet_account_id": 1,          — Monip wallet account to import into
   "pluggy_account_id": "<uuid>",   — Pluggy BANK account id (from above)
   "date_from": "2026-01-01",       — optional; default: start of the 90-day window ending at date_to
@@ -163,14 +174,28 @@ POST /api/pluggy/sync {
 → { "created": n, "duplicates": n, "skipped_pending": n,
     "skipped_no_counterparty": n, "skipped_unsupported": n,
     "skipped_name_collision": n,
-    "name_collisions": [{ "name": "...", "account_id": 1, "kind": "wallet" }] }
+    "name_collisions": [{ "name": "...", "account_id": 1, "kind": "wallet" }],
+    "skipped": [{ "pluggy_id": "...", "provider_id": "...", "date": "...",
+      "description": "...", "amount_cents": -1000, "currency_code": "BRL",
+      "status": "PENDING", "reason": "pending", "counterparty": "..." }] }
 ```
 
 Only `POSTED` transactions of `BANK` accounts are imported. Each becomes a
-transaction with a wallet leg (signed amount) and an opposite external leg
-on an external account named after the counterparty (Pluggy `paymentData`
-payer/receiver, or merchant). Rows without a counterparty name are skipped
-and counted, not imported. A counterparty name that an existing wallet or
+transaction with a wallet leg (signed amount) and an opposite leg on the
+account the row resolves to. Resolution is description rule packs first
+(`src/sync/rules.rs`: one ordered pack of prefix → target rows per
+connector, e.g. Mercado Pago's `Dinheiro reservado <bucket>` lands on a
+`savings` account named `<bucket>` inside the synced wallet, and
+`Pix enviado <name>` / `Pagamento <merchant>` on an external account),
+then the structured Pluggy counterparty (`paymentData` payer/receiver,
+or merchant). Rows matching neither are skipped and counted, not
+imported. Every skipped row is also listed in `skipped`
+with its Pluggy id, date, description, amount (when it converts to cents),
+counterparty if derivable, and a `reason` (`pending`, `unknown_status`,
+`unsupported_amount`, `invalid_date`, `no_counterparty`, `name_collision`,
+or `sign_mismatch`); the `skipped_*` counters are the per-reason totals of
+that list. The list is returned only with that sync's response — it is
+not stored. A counterparty name that an existing wallet or
 equity account already uses is likewise skipped and counted, and listed
 in `name_collisions` with that account's id and kind so the collision can
 be resolved; the sync continues with the remaining rows. Credit-card accounts are listed by

@@ -4,8 +4,10 @@ use monip::account::AccountStore;
 use monip::api::{AppState, router};
 use monip::category::CategoryStore;
 use monip::config::Config;
+#[cfg(feature = "pluggy")]
 use monip::pluggy::HttpPluggyClient;
 use monip::sqlite::SqliteStore;
+#[cfg(feature = "pluggy")]
 use monip::sync::{ImportStore, PluggySync};
 use monip::transaction::TransactionStore;
 
@@ -22,8 +24,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let store = Arc::new(SqliteStore::connect(&config.database_url).await?);
     let accounts: Arc<dyn AccountStore> = store.clone();
     let categories: Arc<dyn CategoryStore> = store.clone();
-    let import_store: Arc<dyn ImportStore> = store.clone();
-    let transactions: Arc<dyn TransactionStore> = store;
+    let transactions: Arc<dyn TransactionStore> = store.clone();
     let state = AppState::new(
         accounts.clone(),
         categories,
@@ -31,21 +32,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.token.clone(),
     )
     .with_web_dir(config.web_dir.clone());
-    let state = match &config.pluggy {
-        Some(pluggy) => {
-            let client = HttpPluggyClient::new(
-                pluggy.base_url.clone(),
-                pluggy.client_id.clone(),
-                pluggy.client_secret.clone(),
-            )?;
-            let sync = Arc::new(PluggySync::new(
-                Arc::new(client),
-                pluggy.item_id.clone(),
-                import_store,
-            ));
-            state.with_pluggy_sync(Some(sync))
-        }
-        None => state,
+    #[cfg(feature = "pluggy")]
+    let state = {
+        let import_store: Arc<dyn ImportStore> = store;
+        let client = HttpPluggyClient::new(config.pluggy_base_url.clone())?;
+        let sync = Arc::new(PluggySync::new(Arc::new(client), import_store));
+        state.with_pluggy_sync(Some(sync))
     };
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;
     println!(

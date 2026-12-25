@@ -1,3 +1,5 @@
+#![cfg(feature = "pluggy")]
+
 mod common;
 
 use std::sync::Arc;
@@ -5,7 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use async_trait::async_trait;
 use axum::http::{Method, StatusCode};
-use common::pluggy::{Api, CARD_ACCOUNT, MP_ACCOUNT, fake_pluggy, payment, tx};
+use common::pluggy::{
+    Api, CARD_ACCOUNT, FakePluggy, MP_ACCOUNT, credentials_json, fake_pluggy, payment, tx,
+};
 use monip::account::{Account, AccountKind, AccountStore};
 use monip::error::StoreError;
 use monip::pluggy::Merchant;
@@ -49,8 +53,11 @@ impl ImportSession for CountingSession {
         &mut self,
         name: &str,
         kind: AccountKind,
+        parent_account_id: Option<i64>,
     ) -> Result<Account, StoreError> {
-        self.inner.create_account(name, kind).await
+        self.inner
+            .create_account(name, kind, parent_account_id)
+            .await
     }
     async fn create_imported_transaction(
         &mut self,
@@ -80,6 +87,70 @@ async fn sync_imports_posted_transactions_and_skips_the_rest() {
     assert_eq!(body["skipped_pending"], 1);
     assert_eq!(body["skipped_no_counterparty"], 1);
     assert_eq!(body["skipped_unsupported"], 0);
+
+    // Each skipped transaction is reported with its reason, not just counted.
+    let skipped = body["skipped"].as_array().expect("skipped array");
+    assert_eq!(skipped.len(), 2, "{skipped:?}");
+    let pending = skipped
+        .iter()
+        .find(|entry| entry["pluggy_id"] == "tx-pending")
+        .expect("pending entry");
+    assert_eq!(pending["reason"], "pending");
+    assert_eq!(pending["description"], "Scheduled payment");
+    assert_eq!(pending["amount_cents"], -1000);
+    assert_eq!(pending["counterparty"], "Landlord");
+    let no_counterparty = skipped
+        .iter()
+        .find(|entry| entry["pluggy_id"] == "tx-4")
+        .expect("no-counterparty entry");
+    assert_eq!(no_counterparty["reason"], "no_counterparty");
+    assert_eq!(no_counterparty["counterparty"], serde_json::Value::Null);
+}
+
+#[tokio::test]
+async fn sync_reports_unsupported_skips_with_specific_reasons() {
+    let mut unknown_status = tx("tx-unknown", Some("prov-unknown"), -1.0, "Mystery", None);
+    unknown_status.status = Some("SCHEDULED".to_string());
+    let mut fractional = tx(
+        "tx-fractional",
+        Some("prov-fractional"),
+        -10.005,
+        "Fractional",
+        None,
+    );
+    fractional.status = Some("POSTED".to_string());
+    let mut bad_date = tx("tx-bad-date", Some("prov-bad-date"), -2.0, "Bad date", None);
+    bad_date.date = "not-a-date".to_string();
+    let mut dollar = tx("tx-dollar", Some("prov-dollar"), -3.0, "Dollar", None);
+    dollar.currency_code = Some("USD".to_string());
+
+    let mut fake = fake_pluggy();
+    fake.transactions = vec![unknown_status, fractional, bad_date, dollar];
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["created"], 0);
+    // All four roll up into the existing unsupported counter.
+    assert_eq!(body["skipped_unsupported"], 4);
+
+    let skipped = body["skipped"].as_array().expect("skipped array");
+    assert_eq!(skipped.len(), 4, "{skipped:?}");
+    let reason_of = |pluggy_id: &str| {
+        skipped
+            .iter()
+            .find(|entry| entry["pluggy_id"] == pluggy_id)
+            .unwrap_or_else(|| panic!("{pluggy_id} missing in {skipped:?}"))["reason"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(reason_of("tx-unknown"), "unknown_status");
+    assert_eq!(reason_of("tx-fractional"), "unsupported_amount");
+    assert_eq!(reason_of("tx-bad-date"), "invalid_date");
+    assert_eq!(reason_of("tx-dollar"), "unsupported_amount");
 }
 
 #[tokio::test]
@@ -159,6 +230,124 @@ async fn sync_creates_external_accounts_and_balanced_legs() {
     assert_eq!(external_leg["amount_cents"], -10000);
 }
 
+fn mercado_pago_fake() -> FakePluggy {
+    let rows: &[(&str, &str, f64, &str)] = &[
+        (
+            "mp-reservado",
+            "mp-prov-reservado",
+            -100.00,
+            "Dinheiro reservado Cofrinho de exemplo",
+        ),
+        (
+            "mp-retirado",
+            "mp-prov-retirado",
+            30.00,
+            "Dinheiro retirado Cofrinho de exemplo",
+        ),
+        (
+            "mp-pix-enviado",
+            "mp-prov-pix-enviado",
+            -25.90,
+            "Pix enviado Ana Souza",
+        ),
+        (
+            "mp-pagamento",
+            "mp-prov-pagamento",
+            -6.00,
+            "Pagamento Padaria Exemplo",
+        ),
+        ("mp-rendimentos", "mp-prov-rend", 0.01, "Rendimentos"),
+        ("mp-deposito", "mp-prov-dep", 90.00, "Depósito de dinheiro"),
+        ("mp-bitcoin", "mp-prov-btc", -200.00, "Compra de Bitcoin"),
+        ("mp-desconhecido", "mp-prov-desc", -5.00, "Sem contraparte"),
+    ];
+    let mut fake = fake_pluggy();
+    fake.transactions = rows
+        .iter()
+        .map(|(id, provider_id, amount, description)| {
+            tx(id, Some(provider_id), *amount, description, None)
+        })
+        .collect();
+    fake
+}
+
+async fn sync_mercado_pago_rows() -> (Api, i64, serde_json::Value) {
+    let api = Api::new(Some(mercado_pago_fake())).await;
+    let wallet_id = api.wallet().await;
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    (api, wallet_id, body.unwrap())
+}
+
+/// Mercado Pago rows carry no structured counterparty: the name only
+/// exists inside `description`. Cofrinho moves must land on a savings
+/// account linked to the synced wallet; pix/pagamento rows on external
+/// accounts; unmatched descriptions stay skipped and reported.
+#[tokio::test]
+async fn sync_imports_mercado_pago_description_rows() {
+    let (api, wallet_id, body) = sync_mercado_pago_rows().await;
+    assert_eq!(body["created"], 7, "{body:?}");
+    assert_eq!(body["skipped_no_counterparty"], 1, "{body:?}");
+    assert_eq!(body["skipped_unsupported"], 0, "{body:?}");
+
+    let (status, accounts) = api.send(Method::GET, "/api/accounts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let accounts = accounts.unwrap();
+    let find = |name: &str| {
+        accounts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap_or_else(|| panic!("account {name} missing in {accounts}"))
+            .clone()
+    };
+    let cofrinho = find("Cofrinho de exemplo");
+    assert_eq!(cofrinho["kind"], "savings");
+    assert_eq!(cofrinho["parent_account_id"], wallet_id);
+    for name in [
+        "Ana Souza",
+        "Padaria Exemplo",
+        "Rendimentos",
+        "Depósito de dinheiro",
+        "Bitcoin",
+    ] {
+        let account = find(name);
+        assert_eq!(account["kind"], "external", "{account}");
+        assert_eq!(account["parent_account_id"], serde_json::Value::Null);
+    }
+}
+
+/// The reservation drops the wallet balance and the withdrawal
+/// restores it; the savings bucket holds the difference. Net worth
+/// (wallet + savings) only moves for real external flows.
+#[tokio::test]
+async fn sync_mercado_pago_cofrinho_moves_keep_net_worth() {
+    let (api, _, _) = sync_mercado_pago_rows().await;
+    let (status, dashboard) = api.send(Method::GET, "/api/dashboard", None).await;
+    assert_eq!(status, StatusCode::OK, "{dashboard:?}");
+    let dashboard = dashboard.unwrap();
+    let balance_of = |name: &str| {
+        dashboard["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing in {dashboard}"))["balance_cents"]
+            .as_i64()
+            .unwrap()
+    };
+    assert_eq!(
+        balance_of("Mercado Pago"),
+        -10000 + 3000 - 2590 - 600 + 1 + 9000 - 20000
+    );
+    assert_eq!(balance_of("Cofrinho de exemplo"), 10000 - 3000);
+    assert_eq!(
+        dashboard["net_worth_cents"].as_i64().unwrap(),
+        -2590 - 600 + 1 + 9000 - 20000
+    );
+}
+
 #[tokio::test]
 async fn sync_defaults_to_a_90_day_window() {
     let fake = fake_pluggy();
@@ -171,6 +360,7 @@ async fn sync_defaults_to_a_90_day_window() {
             Method::POST,
             "/api/pluggy/sync",
             Some(json!({
+                "credentials": credentials_json(),
                 "wallet_account_id": wallet_id,
                 "pluggy_account_id": MP_ACCOUNT,
             })),
@@ -205,6 +395,7 @@ async fn sync_rejects_credit_accounts_unknown_wallets_and_bad_windows() {
             Method::POST,
             "/api/pluggy/sync",
             Some(json!({
+                "credentials": credentials_json(),
                 "wallet_account_id": wallet_id,
                 "pluggy_account_id": MP_ACCOUNT,
                 "date_from": "2026-02-01",
@@ -218,12 +409,63 @@ async fn sync_rejects_credit_accounts_unknown_wallets_and_bad_windows() {
 #[tokio::test]
 async fn pluggy_accounts_endpoint_lists_item_accounts() {
     let api = Api::new(Some(fake_pluggy())).await;
-    let (status, body) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
     assert_eq!(body.as_array().unwrap().len(), 2);
     assert_eq!(body[0]["id"], MP_ACCOUNT);
     assert_eq!(body[0]["type"], "BANK");
+}
+
+#[tokio::test]
+async fn features_endpoint_reports_pluggy_compiled_in() {
+    let api = Api::new(Some(fake_pluggy())).await;
+    let (status, body) = api.send(Method::GET, "/api/features", None).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body.unwrap()["pluggy"], true);
+}
+
+#[tokio::test]
+async fn pluggy_endpoints_require_client_credentials() {
+    let api = Api::new(Some(fake_pluggy())).await;
+    let wallet_id = api.wallet().await;
+
+    // Sync without credentials in the body is rejected before any import.
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/sync",
+            Some(json!({
+                "wallet_account_id": wallet_id,
+                "pluggy_account_id": MP_ACCOUNT,
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+
+    // Accounts without credentials is rejected too.
+    let (status, _) = api
+        .send(Method::POST, "/api/pluggy/accounts", Some(json!({})))
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Empty credential fields are rejected, not forwarded upstream.
+    let (status, _) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({
+                "credentials": { "client_id": " ", "client_secret": "s", "item_id": "i" }
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
 #[tokio::test]
@@ -234,7 +476,13 @@ async fn pluggy_endpoints_require_configuration() {
     let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
 
-    let (status, _) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
+    let (status, _) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }
 
@@ -273,7 +521,7 @@ async fn sqlite_migrations_are_idempotent_on_reopen() {
 
     let store = SqliteStore::connect(&url).await.expect("first connect");
     store
-        .create_account("Mercado Pago", monip::account::AccountKind::Wallet)
+        .create_account("Mercado Pago", monip::account::AccountKind::Wallet, None)
         .await
         .expect("create account");
     drop(store);
@@ -299,8 +547,32 @@ async fn pluggy_upstream_errors_return_500_without_leaking_details() {
     let mut fake = fake_pluggy();
     fake.accounts_error = true;
     let api = Api::new(Some(fake)).await;
-    let (status, _) = api.send(Method::GET, "/api/pluggy/accounts", None).await;
+    let (status, _) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
     assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+#[tokio::test]
+async fn pluggy_rejected_credentials_return_422_with_reason() {
+    let mut fake = fake_pluggy();
+    fake.credentials_rejected = true;
+    let api = Api::new(Some(fake)).await;
+
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/accounts",
+            Some(json!({ "credentials": credentials_json() })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+    let message = body.unwrap()["error"].as_str().unwrap().to_string();
+    assert!(message.contains("rejected the credentials"), "{message}");
 }
 
 #[tokio::test]
@@ -313,6 +585,7 @@ async fn sync_rejects_unknown_payload_fields() {
             Method::POST,
             "/api/pluggy/sync",
             Some(json!({
+                "credentials": credentials_json(),
                 "wallet_account_id": wallet_id,
                 "pluggy_account_id": MP_ACCOUNT,
                 "date_from": "2026-01-01",
@@ -338,7 +611,7 @@ async fn sync_lists_accounts_once_for_repeated_counterparties() {
             .expect("connect in-memory db"),
     );
     let wallet = store
-        .create_account("Mercado Pago", AccountKind::Wallet)
+        .create_account("Mercado Pago", AccountKind::Wallet, None)
         .await
         .unwrap();
 
@@ -361,9 +634,17 @@ async fn sync_lists_accounts_once_for_repeated_counterparties() {
         })
         .collect();
 
-    let sync = PluggySync::new(Arc::new(fake), "item-1".to_string(), counting);
+    let sync = PluggySync::new(Arc::new(fake), counting);
+    let credentials: monip::pluggy::PluggyCredentials =
+        serde_json::from_value(credentials_json()).unwrap();
     let report = sync
-        .sync(wallet.id, MP_ACCOUNT, "2026-01-01", "2026-01-31")
+        .sync(
+            &credentials,
+            wallet.id,
+            MP_ACCOUNT,
+            "2026-01-01",
+            "2026-01-31",
+        )
         .await
         .unwrap();
 
@@ -412,8 +693,11 @@ impl ImportSession for FailingSession {
         &mut self,
         name: &str,
         kind: AccountKind,
+        parent_account_id: Option<i64>,
     ) -> Result<Account, StoreError> {
-        self.inner.create_account(name, kind).await
+        self.inner
+            .create_account(name, kind, parent_account_id)
+            .await
     }
     async fn create_imported_transaction(
         &mut self,
@@ -442,7 +726,7 @@ async fn sync_rolls_back_everything_when_an_import_fails_midway() {
             .expect("connect in-memory db"),
     );
     let wallet = store
-        .create_account("Mercado Pago", AccountKind::Wallet)
+        .create_account("Mercado Pago", AccountKind::Wallet, None)
         .await
         .unwrap();
 
@@ -465,9 +749,17 @@ async fn sync_rolls_back_everything_when_an_import_fails_midway() {
         })
         .collect();
 
-    let sync = PluggySync::new(Arc::new(fake), "item-1".to_string(), failing);
+    let sync = PluggySync::new(Arc::new(fake), failing);
+    let credentials: monip::pluggy::PluggyCredentials =
+        serde_json::from_value(credentials_json()).unwrap();
     let result = sync
-        .sync(wallet.id, MP_ACCOUNT, "2026-01-01", "2026-01-31")
+        .sync(
+            &credentials,
+            wallet.id,
+            MP_ACCOUNT,
+            "2026-01-01",
+            "2026-01-31",
+        )
         .await;
     assert!(
         result.is_err(),
@@ -501,11 +793,11 @@ async fn import_session_blocks_other_writers_until_commit() {
     let url = format!("sqlite://{}", path.display());
     let store = Arc::new(SqliteStore::connect(&url).await.expect("connect file db"));
     let wallet = store
-        .create_account("Mercado Pago", AccountKind::Wallet)
+        .create_account("Mercado Pago", AccountKind::Wallet, None)
         .await
         .unwrap();
     let other = store
-        .create_account("Old Name", AccountKind::Wallet)
+        .create_account("Old Name", AccountKind::Wallet, None)
         .await
         .unwrap();
 
@@ -514,7 +806,7 @@ async fn import_session_blocks_other_writers_until_commit() {
     let other_id = other.id;
     let writer = tokio::spawn(async move {
         writer_store
-            .update_account(other_id, "Renamed", AccountKind::External)
+            .update_account(other_id, "Renamed", AccountKind::External, None)
             .await
     });
     // Let the writer run until it reaches the database; it must still be
