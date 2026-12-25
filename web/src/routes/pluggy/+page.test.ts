@@ -405,27 +405,31 @@ describe('pluggy +page credential form layout', () => {
   });
 });
 
+async function syncShowingOpeningDifference() {
+  const submit = await pickBankAndWallet('1');
+  syncPluggy.mockResolvedValue({
+    ...emptyReport,
+    created: 2,
+    pluggy_balance_cents: 20000,
+    wallet_balance_cents: 7410,
+    implied_opening_cents: 12590,
+  });
+  postPluggyOpeningBalance.mockResolvedValue({
+    already_posted: false,
+    transaction: {
+      id: 9,
+      date: '2026-01-09',
+      description: 'Pluggy opening balance',
+      category_id: null,
+      legs: [],
+    },
+  });
+  await fireEvent.click(submit);
+}
+
 describe('pluggy +page opening balance', () => {
   it('explains the difference in plain language and posts only on the explicit button', async () => {
-    const submit = await pickBankAndWallet('1');
-    syncPluggy.mockResolvedValue({
-      ...emptyReport,
-      created: 2,
-      pluggy_balance_cents: 20000,
-      wallet_balance_cents: 7410,
-      implied_opening_cents: 12590,
-    });
-    postPluggyOpeningBalance.mockResolvedValue({
-      already_posted: false,
-      transaction: {
-        id: 9,
-        date: '2026-01-09',
-        description: 'Pluggy opening balance',
-        category_id: null,
-        legs: [],
-      },
-    });
-    await fireEvent.click(submit);
+    await syncShowingOpeningDifference();
 
     expect(
       await screen.findByRole('heading', {
