@@ -117,7 +117,10 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
 ## API sketch
 
 - `GET/POST /api/accounts`, `GET/PUT/DELETE /api/accounts/{id}` —
-  `kind` is `wallet`, `external`, or `equity`. Names are unique
+  `kind` is `wallet`, `savings`, `external`, or `equity`. A `savings`
+  account is a bucket inside a wallet and must carry
+  `parent_account_id` of an existing wallet; other kinds must not
+  carry one. Names are unique
   (case-sensitively: `Food` and `food` can coexist). Deleting an account
   used by a transaction returns `409`.
 - `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/{id}` —
@@ -128,10 +131,10 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
   carries the transaction's `category_id` (`<id>|null`). `PUT` fully
   replaces date, description, category, and legs (leg ids change).
 - `GET /api/dashboard?from=YYYY-MM-DD&to=YYYY-MM-DD` — account balances
-  and `net_worth_cents` (wallet accounts only) are all-time;
-  `from`/`to` filter only `category_totals`, which sum the wallet-account
-  legs of each category's transactions (wallet impact: spending appears
-  negative, income positive, own-account moves zero).
+  and `net_worth_cents` (wallet and savings accounts only) are all-time;
+  `from`/`to` filter only `category_totals`, which sum the wallet- and
+  savings-account legs of each category's transactions (wallet impact:
+  spending appears negative, income positive, own-account moves zero).
 - `POST /api/pluggy/accounts` and `POST /api/pluggy/sync` — Pluggy import
   (see below), only in builds compiled with the `pluggy` feature.
 - `GET /api/features` — `{ "pluggy": true|false }`, whether this build
@@ -178,14 +181,19 @@ POST /api/pluggy/sync {
 ```
 
 Only `POSTED` transactions of `BANK` accounts are imported. Each becomes a
-transaction with a wallet leg (signed amount) and an opposite external leg
-on an external account named after the counterparty (Pluggy `paymentData`
-payer/receiver, or merchant). Rows without a counterparty name are skipped
-and counted, not imported. Every skipped row is also listed in `skipped`
+transaction with a wallet leg (signed amount) and an opposite leg on the
+account the row resolves to. Resolution is description rule packs first
+(`src/sync/rules.rs`: one ordered pack of prefix → target rows per
+connector, e.g. Mercado Pago's `Dinheiro reservado <bucket>` lands on a
+`savings` account named `<bucket>` inside the synced wallet, and
+`Pix enviado <name>` / `Pagamento <merchant>` on an external account),
+then the structured Pluggy counterparty (`paymentData` payer/receiver,
+or merchant). Rows matching neither are skipped and counted, not
+imported. Every skipped row is also listed in `skipped`
 with its Pluggy id, date, description, amount (when it converts to cents),
 counterparty if derivable, and a `reason` (`pending`, `unknown_status`,
-`unsupported_amount`, `invalid_date`, `no_counterparty`, or
-`name_collision`); the `skipped_*` counters are the per-reason totals of
+`unsupported_amount`, `invalid_date`, `no_counterparty`, `name_collision`,
+or `sign_mismatch`); the `skipped_*` counters are the per-reason totals of
 that list. The list is returned only with that sync's response — it is
 not stored. A counterparty name that an existing wallet or
 equity account already uses is likewise skipped and counted, and listed
