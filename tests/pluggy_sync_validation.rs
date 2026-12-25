@@ -369,7 +369,7 @@ fn colliding_transactions() -> Vec<PluggyTransaction> {
 }
 
 #[tokio::test]
-async fn sync_skips_and_reports_counterparty_name_collisions() {
+async fn sync_imports_counterparty_name_collisions_under_suffixed_external_accounts() {
     let mut fake = fake_pluggy();
     fake.transactions = colliding_transactions();
 
@@ -388,36 +388,50 @@ async fn sync_skips_and_reports_counterparty_name_collisions() {
     let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
-    assert_eq!(body["created"], 1);
-    assert_eq!(body["skipped_name_collision"], 3);
 
-    let collisions = body["name_collisions"]
-        .as_array()
-        .expect("collisions array");
-    assert_eq!(collisions.len(), 2, "{collisions:?}");
-    assert_eq!(collisions[0]["name"], "Mercado Pago");
-    assert_eq!(collisions[0]["account_id"], wallet_id);
-    assert_eq!(collisions[0]["kind"], "wallet");
-    assert_eq!(collisions[1]["name"], "Initial Capital");
-    assert_eq!(collisions[1]["account_id"], equity_id);
-    assert_eq!(collisions[1]["kind"], "equity");
+    // Colliding rows import too, under a suffixed external account: account
+    // names are unique and both legs cannot land on the wallet itself.
+    assert_eq!(body["created"], 4);
+    assert_eq!(body["skipped_name_collision"], 0);
+    assert_eq!(body["name_collisions"].as_array().unwrap().len(), 0);
+    assert_eq!(body["skipped"].as_array().unwrap().len(), 0);
 
-    // Each colliding transaction also appears in `skipped` with its reason.
-    let skipped = body["skipped"].as_array().expect("skipped array");
-    assert_eq!(skipped.len(), 3, "{skipped:?}");
-    assert!(
-        skipped
+    let (status, accounts) = api.send(Method::GET, "/api/accounts", None).await;
+    assert_eq!(status, StatusCode::OK, "{accounts:?}");
+    let accounts = accounts.unwrap();
+    let accounts = accounts.as_array().expect("accounts array");
+    let suffixed = |name: &str| {
+        accounts
             .iter()
-            .all(|entry| entry["reason"] == "name_collision")
-    );
-    let collide = skipped
-        .iter()
-        .find(|entry| entry["pluggy_id"] == "tx-collide-equity")
-        .expect("collision entry");
-    assert_eq!(collide["counterparty"], "Initial Capital");
+            .find(|account| account["name"] == name)
+            .unwrap_or_else(|| panic!("account {name} not found in {accounts:?}"))
+    };
+    let wallet_named = suffixed("Mercado Pago (external)");
+    assert_eq!(wallet_named["kind"], "external");
+    let wallet_named_id = wallet_named["id"].as_i64().unwrap();
+    assert_ne!(wallet_named_id, wallet_id);
+    let equity_named = suffixed("Initial Capital (external)");
+    assert_eq!(equity_named["kind"], "external");
+    assert_ne!(equity_named["id"].as_i64().unwrap(), equity_id);
 
-    // The non-colliding row still imports; the sync does not abort.
+    // Both wallet-colliding rows land on the one suffixed external account.
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(txs.unwrap().as_array().unwrap().len(), 1);
+    let txs = txs.unwrap();
+    let txs = txs.as_array().expect("transactions array");
+    assert_eq!(txs.len(), 4);
+    for id in ["Pix recebido", "Pix enviado"] {
+        let tx = txs
+            .iter()
+            .find(|tx| tx["description"] == id)
+            .unwrap_or_else(|| panic!("transaction {id} not found in {txs:?}"));
+        let counterparty_ids: Vec<i64> = tx["legs"]
+            .as_array()
+            .expect("legs array")
+            .iter()
+            .map(|leg| leg["account_id"].as_i64().expect("leg account_id"))
+            .filter(|account_id| *account_id != wallet_id)
+            .collect();
+        assert_eq!(counterparty_ids, vec![wallet_named_id]);
+    }
 }
