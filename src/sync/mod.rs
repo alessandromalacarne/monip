@@ -215,18 +215,8 @@ impl PluggySync {
         wallet_account_id: i64,
         tx: &PluggyTransaction,
     ) -> Result<(), SyncError> {
-        match tx.status.as_deref() {
-            Some("POSTED") => {}
-            Some("PENDING") => {
-                record_skip(report, tx, SkippedReason::Pending);
-                return Ok(());
-            }
-            // Missing or unknown statuses cannot be classified as
-            // pending: they will not necessarily post later.
-            _ => {
-                record_skip(report, tx, SkippedReason::UnknownStatus);
-                return Ok(());
-            }
+        if !posted_or_record_skip(report, tx) {
+            return Ok(());
         }
         let Some(amount_cents) = supported_amount_cents(tx) else {
             record_skip(report, tx, SkippedReason::UnsupportedAmount);
@@ -247,20 +237,11 @@ impl PluggySync {
                 return Ok(());
             }
         };
-        let target_name = target.name().to_string();
-        let target_account_id = match &target {
-            ImportTarget::External(name) => self.find_or_create_external(name).await?,
-            ImportTarget::Savings(name) => {
-                self.find_or_create_savings(name, wallet_account_id).await?
-            }
-        };
-        let target_account_id = match target_account_id {
-            ExternalLookup::External(id) => id,
-            ExternalLookup::Collision(collision) => {
-                record_skip(report, tx, SkippedReason::NameCollision);
-                record_collision_name(report, collision);
-                return Ok(());
-            }
+        let Some(target_account_id) = self
+            .resolve_target_account(report, tx, &target, wallet_account_id)
+            .await?
+        else {
+            return Ok(());
         };
         let new = new_imported_transaction(
             wallet_account_id,
@@ -268,7 +249,7 @@ impl PluggySync {
             date,
             amount_cents,
             tx,
-            &target_name,
+            target.name(),
         );
         match self
             .transactions
@@ -279,6 +260,31 @@ impl PluggySync {
             None => report.duplicates += 1,
         }
         Ok(())
+    }
+
+    /// Resolves the import target to an account id, creating it when
+    /// needed. A name collision records the skip and yields `None`.
+    async fn resolve_target_account(
+        &self,
+        report: &mut SyncReport,
+        tx: &PluggyTransaction,
+        target: &ImportTarget,
+        wallet_account_id: i64,
+    ) -> Result<Option<i64>, SyncError> {
+        let lookup = match target {
+            ImportTarget::External(name) => self.find_or_create_external(name).await?,
+            ImportTarget::Savings(name) => {
+                self.find_or_create_savings(name, wallet_account_id).await?
+            }
+        };
+        Ok(match lookup {
+            ExternalLookup::External(id) => Some(id),
+            ExternalLookup::Collision(collision) => {
+                record_skip(report, tx, SkippedReason::NameCollision);
+                record_collision_name(report, collision);
+                None
+            }
+        })
     }
 
     async fn find_or_create_external(&self, name: &str) -> Result<ExternalLookup, SyncError> {
@@ -333,6 +339,24 @@ impl PluggySync {
     async fn find_by_name(&self, name: &str) -> Result<Option<Account>, SyncError> {
         let accounts = self.accounts.list_accounts().await?;
         Ok(accounts.into_iter().find(|account| account.name == name))
+    }
+}
+
+/// True when the row is `POSTED`; otherwise records why it is not
+/// importable yet (pending) or never will be under this status.
+fn posted_or_record_skip(report: &mut SyncReport, tx: &PluggyTransaction) -> bool {
+    match tx.status.as_deref() {
+        Some("POSTED") => true,
+        Some("PENDING") => {
+            record_skip(report, tx, SkippedReason::Pending);
+            false
+        }
+        // Missing or unknown statuses cannot be classified as
+        // pending: they will not necessarily post later.
+        _ => {
+            record_skip(report, tx, SkippedReason::UnknownStatus);
+            false
+        }
     }
 }
 

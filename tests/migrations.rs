@@ -164,6 +164,34 @@ async fn untracked_master_shape_database_upgrades_in_place() {
     let _ = std::fs::remove_file(&path);
 }
 
+/// Seeds the pre-v2 (master) schema with one wallet, one external
+/// account, and a transaction whose legs reference both.
+async fn seed_master_shape_with_legs(pool: &SqlitePool) {
+    sqlx::raw_sql(MASTER_BASELINE)
+        .execute(pool)
+        .await
+        .expect("baseline");
+    sqlx::query(
+        "INSERT INTO accounts (name, kind, created_at) VALUES ('Old Wallet', 'wallet', 'now'), ('Padaria', 'external', 'now')",
+    )
+    .execute(pool)
+    .await
+    .expect("seed accounts");
+    sqlx::query(
+        "INSERT INTO transactions (id, date, description, created_at, updated_at) \
+         VALUES (1, '2026-01-10', 'Bread', 'now', 'now')",
+    )
+    .execute(pool)
+    .await
+    .expect("seed transaction");
+    sqlx::query(
+        "INSERT INTO legs (transaction_id, account_id, amount_cents) VALUES (1, 1, -500), (1, 2, 500)",
+    )
+    .execute(pool)
+    .await
+    .expect("seed legs");
+}
+
 /// The savings migration rebuilds `accounts` while `legs` rows
 /// reference it: the upgrade must keep those rows and leave a working
 /// self-reference for savings parents.
@@ -171,29 +199,7 @@ async fn untracked_master_shape_database_upgrades_in_place() {
 async fn master_shape_database_with_legs_upgrades_in_place() {
     let path = db_path("master-shape-legs");
     let pool = pool_for(&path).await;
-    sqlx::raw_sql(MASTER_BASELINE)
-        .execute(&pool)
-        .await
-        .expect("baseline");
-    sqlx::query(
-        "INSERT INTO accounts (name, kind, created_at) VALUES ('Old Wallet', 'wallet', 'now'), ('Padaria', 'external', 'now')",
-    )
-    .execute(&pool)
-    .await
-    .expect("seed accounts");
-    sqlx::query(
-        "INSERT INTO transactions (id, date, description, created_at, updated_at) \
-         VALUES (1, '2026-01-10', 'Bread', 'now', 'now')",
-    )
-    .execute(&pool)
-    .await
-    .expect("seed transaction");
-    sqlx::query(
-        "INSERT INTO legs (transaction_id, account_id, amount_cents) VALUES (1, 1, -500), (1, 2, 500)",
-    )
-    .execute(&pool)
-    .await
-    .expect("seed legs");
+    seed_master_shape_with_legs(&pool).await;
     pool.close().await;
 
     let store = SqliteStore::connect(&url(&path))
