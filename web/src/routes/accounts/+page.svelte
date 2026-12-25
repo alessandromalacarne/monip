@@ -1,6 +1,7 @@
 <script lang="ts">
   import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { api, ApiError } from '../../lib/api';
   import { clearToken } from '../../lib/token';
   import type { Account, AccountKind } from '../../lib/types';
@@ -19,6 +20,29 @@
       (account) => account.kind === 'wallet' && account.id !== editingId,
     ),
   );
+  const topLevelAccounts = $derived(
+    accounts.filter((account) => account.kind !== 'savings'),
+  );
+  const savingsByParent = $derived.by(() => {
+    const grouped = new SvelteMap<number, Account[]>();
+    for (const account of accounts) {
+      if (account.kind === 'savings' && account.parent_account_id !== null) {
+        const siblings = grouped.get(account.parent_account_id) ?? [];
+        siblings.push(account);
+        grouped.set(account.parent_account_id, siblings);
+      }
+    }
+    return grouped;
+  });
+  const expandedWalletIds = new SvelteSet<number>();
+
+  function toggleWallet(id: number) {
+    if (expandedWalletIds.has(id)) {
+      expandedWalletIds.delete(id);
+    } else {
+      expandedWalletIds.add(id);
+    }
+  }
   let confirmDeleteId = $state<number | null>(null);
   let submitting = $state(false);
 
@@ -180,9 +204,38 @@
           <tr><th>Account</th><th>Kind</th><th>Actions</th></tr>
         </thead>
         <tbody>
-          {#each accounts as account (account.id)}
-            <tr>
-              <td>{account.name}</td>
+          {#snippet accountRow(
+            account: Account,
+            nested: boolean,
+            savingsCount: number,
+          )}
+            <tr class:tree-child={nested}>
+              <td>
+                {#if savingsCount > 0}
+                  <button
+                    type="button"
+                    class="tree-toggle"
+                    aria-expanded={expandedWalletIds.has(account.id)}
+                    aria-label="{expandedWalletIds.has(account.id)
+                      ? 'Hide'
+                      : 'Show'} savings for {account.name}"
+                    onclick={() => toggleWallet(account.id)}
+                  >
+                    <span
+                      class="tree-chevron"
+                      class:open={expandedWalletIds.has(account.id)}
+                    >
+                      ›
+                    </span>
+                  </button>
+                {:else if !nested}
+                  <span class="tree-spacer" aria-hidden="true"></span>
+                {/if}{account.name}{#if savingsCount > 0}<span
+                    class="tree-count"
+                  >
+                    · {savingsCount} savings
+                  </span>{/if}
+              </td>
               <td>
                 <span class="badge b-{account.kind}">{account.kind}</span>
               </td>
@@ -214,6 +267,15 @@
                 {/if}
               </td>
             </tr>
+          {/snippet}
+          {#each topLevelAccounts as account (account.id)}
+            {@const savings = savingsByParent.get(account.id) ?? []}
+            {@render accountRow(account, false, savings.length)}
+            {#if expandedWalletIds.has(account.id)}
+              {#each savings as savingsAccount (savingsAccount.id)}
+                {@render accountRow(savingsAccount, true, 0)}
+              {/each}
+            {/if}
           {/each}
         </tbody>
       </table>

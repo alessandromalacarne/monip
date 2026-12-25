@@ -1,11 +1,12 @@
 <script lang="ts">
   import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
+  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { api, ApiError } from '../lib/api';
   import { isoDate } from '../lib/date';
   import { formatCents } from '../lib/money';
   import { clearToken } from '../lib/token';
-  import type { Dashboard } from '../lib/types';
+  import type { AccountWithBalance, Dashboard } from '../lib/types';
 
   const now = new Date();
   const initialFrom = isoDate(new Date(now.getFullYear(), now.getMonth(), 1));
@@ -48,8 +49,30 @@
   );
   const compColors = ['#0f766e', '#14b8a6', '#2dd4bf', '#0d9488', '#5eead4'];
   const otherAccounts = $derived(
-    dashboard?.accounts.filter((account) => account.kind !== 'wallet') ?? [],
+    dashboard?.accounts.filter(
+      (account) => account.kind === 'external' || account.kind === 'equity',
+    ) ?? [],
   );
+  const savingsByParent = $derived.by(() => {
+    const grouped = new SvelteMap<number, AccountWithBalance[]>();
+    for (const account of dashboard?.accounts ?? []) {
+      if (account.kind === 'savings' && account.parent_account_id !== null) {
+        const siblings = grouped.get(account.parent_account_id) ?? [];
+        siblings.push(account);
+        grouped.set(account.parent_account_id, siblings);
+      }
+    }
+    return grouped;
+  });
+  const expandedWalletIds = new SvelteSet<number>();
+
+  function toggleWallet(id: number) {
+    if (expandedWalletIds.has(id)) {
+      expandedWalletIds.delete(id);
+    } else {
+      expandedWalletIds.add(id);
+    }
+  }
   const periodInflowCents = $derived(
     (dashboard?.category_totals ?? [])
       .filter((total) => total.amount_cents > 0)
@@ -167,11 +190,44 @@
               <td colspan="3">Wallets · Included in net worth</td>
             </tr>
             {#each walletAccounts as account (account.id)}
+              {@const savings = savingsByParent.get(account.id) ?? []}
+              {@const expanded = expandedWalletIds.has(account.id)}
               <tr>
-                <td>{account.name}</td>
+                <td>
+                  {#if savings.length > 0}
+                    <button
+                      type="button"
+                      class="tree-toggle"
+                      aria-expanded={expanded}
+                      aria-label="{expanded
+                        ? 'Hide'
+                        : 'Show'} savings for {account.name}"
+                      onclick={() => toggleWallet(account.id)}
+                    >
+                      <span class="tree-chevron" class:open={expanded}>›</span>
+                    </button>
+                  {:else}
+                    <span class="tree-spacer" aria-hidden="true"></span>
+                  {/if}{account.name}{#if savings.length > 0}<span
+                      class="tree-count"
+                    >
+                      · {savings.length} savings
+                    </span>{/if}
+                </td>
                 <td><span class="badge b-wallet">{account.kind}</span></td>
                 <td class="num">{formatCents(account.balance_cents)}</td>
               </tr>
+              {#if expanded}
+                {#each savings as account (account.id)}
+                  <tr class="tree-child">
+                    <td>{account.name}</td>
+                    <td>
+                      <span class="badge b-{account.kind}">{account.kind}</span>
+                    </td>
+                    <td class="num">{formatCents(account.balance_cents)}</td>
+                  </tr>
+                {/each}
+              {/if}
             {/each}
           {/if}
           {#if otherAccounts.length > 0}
