@@ -251,32 +251,21 @@ mod tests {
     #[test]
     fn pix_and_pagamento_descriptions_classify_as_external_remainder() {
         assert_eq!(
-            import_target(&sample(
-                -447.37,
-                "Pix enviado Ana Souza"
-            )),
-            Ok(Some(ImportTarget::External(
-                "Ana Souza".to_string()
-            )))
+            import_target(&sample(-447.37, "Pix enviado Ana Souza")),
+            Ok(Some(ImportTarget::External("Ana Souza".to_string())))
         );
         assert_eq!(
             import_target(&sample(24.67, "Pix recebido Bruno Lima")),
-            Ok(Some(ImportTarget::External(
-                "Bruno Lima".to_string()
-            )))
+            Ok(Some(ImportTarget::External("Bruno Lima".to_string())))
         );
         assert_eq!(
             import_target(&sample(-6.0, "Pagamento Padaria Exemplo")),
-            Ok(Some(ImportTarget::External(
-                "Padaria Exemplo".to_string()
-            )))
+            Ok(Some(ImportTarget::External("Padaria Exemplo".to_string())))
         );
         // Prefix matching ignores case; the remainder keeps its own.
         assert_eq!(
             import_target(&sample(-6.0, "pagamento Padaria Exemplo")),
-            Ok(Some(ImportTarget::External(
-                "Padaria Exemplo".to_string()
-            )))
+            Ok(Some(ImportTarget::External("Padaria Exemplo".to_string())))
         );
     }
 
