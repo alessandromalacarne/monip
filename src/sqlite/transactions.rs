@@ -155,6 +155,77 @@ pub(super) async fn create_imported_on(
     }))
 }
 
+/// Balance of one account on the caller's connection: the sum of its legs.
+#[cfg(feature = "pluggy")]
+pub(super) async fn account_balance_on(
+    conn: &mut SqliteConnection,
+    account_id: i64,
+) -> Result<i64, StoreError> {
+    sqlx::query_scalar("SELECT COALESCE(SUM(amount_cents), 0) FROM legs WHERE account_id = ?")
+        .bind(account_id)
+        .fetch_one(conn)
+        .await
+        .map_err(map_db)
+}
+
+/// Earliest transaction date touching one account on the caller's connection.
+#[cfg(feature = "pluggy")]
+pub(super) async fn earliest_transaction_date_on(
+    conn: &mut SqliteConnection,
+    account_id: i64,
+) -> Result<Option<String>, StoreError> {
+    sqlx::query_scalar(
+        "SELECT MIN(t.date) FROM transactions t
+         JOIN legs l ON l.transaction_id = t.id
+         WHERE l.account_id = ?",
+    )
+    .bind(account_id)
+    .fetch_one(conn)
+    .await
+    .map_err(map_db)
+}
+
+/// The imported transaction for (`source`, `external_id`), if one exists.
+#[cfg(feature = "pluggy")]
+pub(super) async fn get_imported_on(
+    conn: &mut SqliteConnection,
+    source: &str,
+    external_id: &str,
+) -> Result<Option<Transaction>, StoreError> {
+    let row = sqlx::query(
+        "SELECT id, date, description, category_id FROM transactions
+         WHERE source = ? AND external_id = ?",
+    )
+    .bind(source)
+    .bind(external_id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let id: i64 = row.try_get("id").map_err(map_db)?;
+    let leg_rows = sqlx::query(
+        "SELECT id, transaction_id, account_id, amount_cents
+         FROM legs WHERE transaction_id = ? ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(conn)
+    .await
+    .map_err(map_db)?;
+    let legs = leg_rows
+        .iter()
+        .map(leg_from_row)
+        .collect::<Result<_, _>>()?;
+    Ok(Some(Transaction {
+        id,
+        date: row.try_get("date").map_err(map_db)?,
+        description: row.try_get("description").map_err(map_db)?,
+        category_id: row.try_get("category_id").map_err(map_db)?,
+        legs,
+    }))
+}
+
 #[async_trait]
 impl TransactionStore for SqliteStore {
     async fn list_transactions(&self) -> Result<Vec<Transaction>, StoreError> {

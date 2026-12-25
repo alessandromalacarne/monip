@@ -6,7 +6,7 @@ use axum::{Json, Router};
 use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
 
-use super::{DEFAULT_WINDOW_DAYS, PluggySync, SyncError, SyncReport};
+use super::{DEFAULT_WINDOW_DAYS, OpeningBalanceReport, PluggySync, SyncError, SyncReport};
 use crate::api::ApiJson;
 use crate::error::AppError;
 use crate::pluggy::{PluggyAccount, PluggyCredentials};
@@ -16,6 +16,7 @@ pub fn router(sync: Option<Arc<PluggySync>>) -> Router {
     Router::new()
         .route("/pluggy/accounts", post(list_accounts))
         .route("/pluggy/sync", post(sync_transactions))
+        .route("/pluggy/opening-balance", post(post_opening_balance))
         .with_state(sync)
 }
 
@@ -94,6 +95,38 @@ async fn sync_transactions(
             &pluggy_account_id,
             &date_from,
             &date_to,
+        )
+        .await
+        .map_err(map_sync_error)?;
+    Ok(Json(report))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OpeningBalancePayload {
+    wallet_account_id: i64,
+    pluggy_account_id: String,
+    amount_cents: i64,
+}
+
+/// Posts the opening balance from a sync report's implied opening —
+/// the exact amount the user confirmed in the UI. No Pluggy call is
+/// made here: re-deriving the amount would let later provider state
+/// change what gets posted.
+async fn post_opening_balance(
+    State(sync): State<Option<Arc<PluggySync>>>,
+    ApiJson(payload): ApiJson<OpeningBalancePayload>,
+) -> Result<Json<OpeningBalanceReport>, AppError> {
+    let sync = configured(sync)?;
+    let pluggy_account_id = payload.pluggy_account_id.trim().to_string();
+    if pluggy_account_id.is_empty() {
+        return Err(AppError::validation("pluggy_account_id must not be empty"));
+    }
+    let report = sync
+        .post_opening_balance(
+            payload.wallet_account_id,
+            &pluggy_account_id,
+            payload.amount_cents,
         )
         .await
         .map_err(map_sync_error)?;

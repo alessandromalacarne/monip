@@ -11,9 +11,11 @@ use crate::transaction::{NewLeg, NewTransaction, Transaction};
 
 mod http;
 mod mapping;
+mod opening;
 mod rules;
 
 pub use http::router;
+pub use opening::OpeningBalanceReport;
 
 use mapping::{
     amount_to_cents, clean_text, description_for, external_id, pluggy_date, supported_amount_cents,
@@ -57,6 +59,17 @@ pub struct SyncReport {
     /// of this list (`unsupported_*` reasons all roll up into
     /// `skipped_unsupported`).
     pub skipped: Vec<SkippedTransaction>,
+    /// Pluggy's reported account balance at sync start, in cents.
+    /// `None` when the provider did not report a usable balance.
+    pub pluggy_balance_cents: Option<i64>,
+    /// The wallet's Monip balance (sum of its legs) after this import.
+    pub wallet_balance_cents: i64,
+    /// `pluggy_balance_cents - wallet_balance_cents`: the opening
+    /// balance the imported history implies. Reported for the user to
+    /// confirm via `post_opening_balance`; sync never posts it, and a
+    /// non-zero value after posting signals drift (missing or skipped
+    /// transactions), not a number to plug automatically.
+    pub implied_opening_cents: Option<i64>,
 }
 
 /// Why a Pluggy transaction was not imported.
@@ -135,6 +148,16 @@ pub trait ImportSession: Send {
         source: &str,
         external_id: &str,
         new: NewTransaction,
+    ) -> Result<Option<Transaction>, StoreError>;
+    async fn account_balance(&mut self, account_id: i64) -> Result<i64, StoreError>;
+    async fn earliest_transaction_date(
+        &mut self,
+        account_id: i64,
+    ) -> Result<Option<String>, StoreError>;
+    async fn get_imported_transaction(
+        &mut self,
+        source: &str,
+        external_id: &str,
     ) -> Result<Option<Transaction>, StoreError>;
     async fn commit(self: Box<Self>) -> Result<(), StoreError>;
 }
@@ -233,8 +256,13 @@ impl PluggySync {
         date_from: &str,
         date_to: &str,
     ) -> Result<SyncReport, SyncError> {
-        self.pluggy_bank_account(credentials, pluggy_account_id)
+        let pluggy_account = self
+            .pluggy_bank_account(credentials, pluggy_account_id)
             .await?;
+        // Fetched before the transactions on purpose: the report's
+        // implied opening compares this balance with the wallet after
+        // import, and the UI states the balance is as of sync start.
+        let pluggy_balance_cents = pluggy_account.balance.and_then(amount_to_cents);
 
         let fetched = self
             .client
@@ -263,6 +291,10 @@ impl PluggySync {
             )
             .await?;
         }
+        report.pluggy_balance_cents = pluggy_balance_cents;
+        report.wallet_balance_cents = session.account_balance(wallet_account_id).await?;
+        report.implied_opening_cents = pluggy_balance_cents
+            .and_then(|balance| balance.checked_sub(report.wallet_balance_cents));
         session.commit().await?;
         Ok(report)
     }

@@ -112,6 +112,24 @@ impl ImportSession for CountingSession {
             .create_imported_transaction(source, external_id, new)
             .await
     }
+    async fn account_balance(&mut self, account_id: i64) -> Result<i64, StoreError> {
+        self.inner.account_balance(account_id).await
+    }
+    async fn earliest_transaction_date(
+        &mut self,
+        account_id: i64,
+    ) -> Result<Option<String>, StoreError> {
+        self.inner.earliest_transaction_date(account_id).await
+    }
+    async fn get_imported_transaction(
+        &mut self,
+        source: &str,
+        external_id: &str,
+    ) -> Result<Option<Transaction>, StoreError> {
+        self.inner
+            .get_imported_transaction(source, external_id)
+            .await
+    }
     async fn commit(self: Box<Self>) -> Result<(), StoreError> {
         self.inner.commit().await
     }
@@ -194,6 +212,24 @@ impl ImportSession for FailingSession {
         }
         self.inner
             .create_imported_transaction(source, external_id, new)
+            .await
+    }
+    async fn account_balance(&mut self, account_id: i64) -> Result<i64, StoreError> {
+        self.inner.account_balance(account_id).await
+    }
+    async fn earliest_transaction_date(
+        &mut self,
+        account_id: i64,
+    ) -> Result<Option<String>, StoreError> {
+        self.inner.earliest_transaction_date(account_id).await
+    }
+    async fn get_imported_transaction(
+        &mut self,
+        source: &str,
+        external_id: &str,
+    ) -> Result<Option<Transaction>, StoreError> {
+        self.inner
+            .get_imported_transaction(source, external_id)
             .await
     }
     async fn commit(self: Box<Self>) -> Result<(), StoreError> {

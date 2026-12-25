@@ -9,7 +9,7 @@ pub enum PluggyError {
     CredentialsRejected,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct PluggyAccount {
     pub id: String,
     #[serde(rename = "type")]
@@ -18,6 +18,11 @@ pub struct PluggyAccount {
     pub name: String,
     #[serde(rename = "currencyCode", default)]
     pub currency_code: Option<String>,
+    /// Current balance as reported by the provider (BRL major units).
+    /// Only meaningful for `BANK` accounts; sync uses it solely to
+    /// report the implied opening balance, never to post on its own.
+    #[serde(rename = "balance", default)]
+    pub balance: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]

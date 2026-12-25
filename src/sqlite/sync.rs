@@ -5,7 +5,9 @@ use sqlx::sqlite::Sqlite;
 use super::SqliteStore;
 use super::accounts::{create_account_on, get_account_on, list_accounts_on};
 use super::map_db;
-use super::transactions::create_imported_on;
+use super::transactions::{
+    account_balance_on, create_imported_on, earliest_transaction_date_on, get_imported_on,
+};
 use crate::account::{Account, AccountKind};
 use crate::error::StoreError;
 use crate::sync::{ImportSession, ImportStore};
@@ -41,6 +43,25 @@ impl ImportSession for SqliteImportSession<'_> {
         new: NewTransaction,
     ) -> Result<Option<LedgerTransaction>, StoreError> {
         create_imported_on(&mut self.tx, source, external_id, new).await
+    }
+
+    async fn account_balance(&mut self, account_id: i64) -> Result<i64, StoreError> {
+        account_balance_on(&mut self.tx, account_id).await
+    }
+
+    async fn earliest_transaction_date(
+        &mut self,
+        account_id: i64,
+    ) -> Result<Option<String>, StoreError> {
+        earliest_transaction_date_on(&mut self.tx, account_id).await
+    }
+
+    async fn get_imported_transaction(
+        &mut self,
+        source: &str,
+        external_id: &str,
+    ) -> Result<Option<LedgerTransaction>, StoreError> {
+        get_imported_on(&mut self.tx, source, external_id).await
     }
 
     async fn commit(self: Box<Self>) -> Result<(), StoreError> {

@@ -30,6 +30,7 @@ vi.mock('../../lib/api', () => ({
     listAccounts: vi.fn(),
     listPluggyAccounts: vi.fn(),
     syncPluggy: vi.fn(),
+    postPluggyOpeningBalance: vi.fn(),
     getFeatures: vi.fn(),
   },
 }));
@@ -39,6 +40,8 @@ const listPluggyAccounts = api.listPluggyAccounts as unknown as ReturnType<
   typeof vi.fn
 >;
 const syncPluggy = api.syncPluggy as unknown as ReturnType<typeof vi.fn>;
+const postPluggyOpeningBalance =
+  api.postPluggyOpeningBalance as unknown as ReturnType<typeof vi.fn>;
 const getFeatures = api.getFeatures as unknown as ReturnType<typeof vi.fn>;
 
 const storedCredentials = {
@@ -60,6 +63,7 @@ const pluggyAccounts = [
     subtype: 'CHECKING_ACCOUNT',
     name: 'Mercado Pago',
     currencyCode: 'BRL',
+    balance: 200,
   },
   {
     id: 'pluggy-credit-1',
@@ -67,6 +71,7 @@ const pluggyAccounts = [
     subtype: 'CREDIT_CARD',
     name: 'Credit card',
     currencyCode: 'BRL',
+    balance: null,
   },
 ];
 
@@ -79,6 +84,9 @@ const emptyReport = {
   skipped_name_collision: 0,
   name_collisions: [],
   skipped: [],
+  pluggy_balance_cents: null,
+  wallet_balance_cents: 0,
+  implied_opening_cents: null,
 };
 
 // happy-dom's :checked does not match a selected <option>, and Svelte's
@@ -394,6 +402,77 @@ describe('pluggy +page credential form layout', () => {
     const alert = await screen.findByRole('alert');
     expect(save.closest('form')?.contains(alert)).toBe(true);
     expect(save.classList.contains('btn-primary')).toBe(true);
+  });
+});
+
+async function syncShowingOpeningDifference() {
+  const submit = await pickBankAndWallet('1');
+  syncPluggy.mockResolvedValue({
+    ...emptyReport,
+    created: 2,
+    pluggy_balance_cents: 20000,
+    wallet_balance_cents: 7410,
+    implied_opening_cents: 12590,
+  });
+  postPluggyOpeningBalance.mockResolvedValue({
+    already_posted: false,
+    transaction: {
+      id: 9,
+      date: '2026-01-09',
+      description: 'Pluggy opening balance',
+      category_id: null,
+      legs: [],
+    },
+  });
+  await fireEvent.click(submit);
+}
+
+describe('pluggy +page opening balance', () => {
+  it('explains the difference in plain language and posts only on the explicit button', async () => {
+    await syncShowingOpeningDifference();
+
+    expect(
+      await screen.findByRole('heading', {
+        name: 'Balance check against Pluggy',
+      }),
+    ).toBeTruthy();
+    expect(document.body.textContent).toContain('200,00');
+    expect(document.body.textContent).toContain('74,10');
+    expect(document.body.textContent).toContain('125,90');
+    // Posting is never automatic: nothing was sent before the click.
+    expect(postPluggyOpeningBalance).not.toHaveBeenCalled();
+
+    const post = await screen.findByRole('button', {
+      name: /Post opening balance of/,
+    });
+    await fireEvent.click(post);
+
+    await waitFor(() => {
+      expect(postPluggyOpeningBalance).toHaveBeenCalledTimes(1);
+    });
+    expect(postPluggyOpeningBalance.mock.calls[0]![0]).toEqual({
+      wallet_account_id: 1,
+      pluggy_account_id: 'pluggy-bank-1',
+      amount_cents: 12590,
+    });
+    expect(await screen.findByText(/Opening balance posted/)).toBeTruthy();
+  });
+
+  it('shows a plain match message when the balances already agree', async () => {
+    const submit = await pickBankAndWallet('1');
+    syncPluggy.mockResolvedValue({
+      ...emptyReport,
+      pluggy_balance_cents: 7410,
+      wallet_balance_cents: 7410,
+      implied_opening_cents: 0,
+    });
+    await fireEvent.click(submit);
+
+    expect(await screen.findByText(/They match/)).toBeTruthy();
+    expect(
+      screen.queryByRole('button', { name: /Post opening balance of/ }),
+    ).toBeNull();
+    expect(postPluggyOpeningBalance).not.toHaveBeenCalled();
   });
 });
 
