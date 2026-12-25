@@ -94,8 +94,8 @@ pub trait ImportSession: Send {
 
 /// Per-sync snapshot of account-name → external/collision lookup, loaded
 /// with a single `list_accounts` call so importing N transactions does not
-/// re-list (and re-scan) the accounts for each one. Accounts created or
-/// discovered (lost race) during the sync are inserted into the snapshot.
+/// re-list (and re-scan) the accounts for each one. Accounts created
+/// during the sync are inserted into the snapshot.
 struct ExternalAccounts {
     by_name: HashMap<String, ExternalLookup>,
 }
@@ -119,24 +119,8 @@ impl ExternalAccounts {
         if let Some(lookup) = self.by_name.get(name) {
             return Ok(lookup.clone());
         }
-        let lookup = match session.create_account(name, AccountKind::External).await {
-            Ok(account) => ExternalLookup::External(account.id),
-            // Lost a race with a concurrent writer creating the same name:
-            // reuse it if it is external, otherwise report the collision.
-            Err(StoreError::Conflict(_)) => {
-                let all = session.list_accounts().await?;
-                match all.into_iter().find(|account| account.name == name) {
-                    Some(account) => lookup_for(account),
-                    None => {
-                        return Err(StoreError::Conflict(format!(
-                            "account name {name} already exists"
-                        ))
-                        .into());
-                    }
-                }
-            }
-            Err(err) => return Err(err.into()),
-        };
+        let account = session.create_account(name, AccountKind::External).await?;
+        let lookup = ExternalLookup::External(account.id);
         self.by_name.insert(name.to_string(), lookup.clone());
         Ok(lookup)
     }
