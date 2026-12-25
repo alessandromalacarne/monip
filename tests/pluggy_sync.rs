@@ -488,3 +488,64 @@ async fn sync_rolls_back_everything_when_an_import_fails_midway() {
     );
     assert_eq!(accounts[0].id, wallet.id);
 }
+
+#[tokio::test]
+async fn import_session_blocks_other_writers_until_commit() {
+    // A file database (pool of 5) so the writer really runs on another
+    // connection; an in-memory database serializes on its single connection.
+    let path = std::env::temp_dir().join(format!(
+        "monip-session-writer-test-{}.db",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_file(&path);
+    let url = format!("sqlite://{}", path.display());
+    let store = Arc::new(SqliteStore::connect(&url).await.expect("connect file db"));
+    let wallet = store
+        .create_account("Mercado Pago", AccountKind::Wallet)
+        .await
+        .unwrap();
+    let other = store
+        .create_account("Old Name", AccountKind::Wallet)
+        .await
+        .unwrap();
+
+    let session = store.begin_import().await.unwrap();
+    let writer_store = store.clone();
+    let other_id = other.id;
+    let writer = tokio::spawn(async move {
+        writer_store
+            .update_account(other_id, "Renamed", AccountKind::External)
+            .await
+    });
+    // Let the writer run until it reaches the database; it must still be
+    // queued on the import transaction's write lock (busy_timeout is 5s,
+    // and this loop runs far below that).
+    for _ in 0..1000 {
+        if writer.is_finished() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !writer.is_finished(),
+        "writer must queue while an import session is open"
+    );
+    let during = store.list_accounts().await.unwrap();
+    assert!(
+        during
+            .iter()
+            .any(|a| a.id == wallet.id && a.name == "Mercado Pago")
+            && during
+                .iter()
+                .any(|a| a.id == other.id && a.name == "Old Name"),
+        "rename must not be visible while the import session is open: {during:?}"
+    );
+
+    session.commit().await.unwrap();
+    let updated = writer
+        .await
+        .expect("writer task panicked")
+        .expect("queued writer must succeed after commit");
+    assert_eq!(updated.unwrap().name, "Renamed");
+    let _ = std::fs::remove_file(&path);
+}
