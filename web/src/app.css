@@ -463,6 +463,50 @@ tr.group-sep td {
   text-transform: uppercase;
 }
 
+.tree-toggle {
+  width: 26px;
+  height: 26px;
+  margin-right: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  vertical-align: middle;
+}
+
+.tree-toggle:hover:not(:disabled) {
+  border: 0;
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.tree-chevron {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+
+.tree-chevron.open {
+  transform: rotate(90deg);
+}
+
+.tree-spacer {
+  display: inline-block;
+  width: 34px;
+}
+
+.tree-count {
+  margin-left: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+
+.tree-child td:first-child {
+  padding-left: 54px;
+}
+
 .flow-stats {
   display: flex;
   flex-wrap: wrap;

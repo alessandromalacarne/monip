@@ -115,6 +115,35 @@ async fn dashboard_balances_and_net_worth() {
 }
 
 #[tokio::test]
+async fn dashboard_accounts_carry_their_savings_parent() {
+    let api = Api::new().await;
+    let wallet = api.account("Checking", "wallet").await;
+    let (status, savings) = api
+        .post(
+            "/api/accounts",
+            json!({ "name": "Emergency fund", "kind": "savings", "parent_account_id": wallet }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{savings:?}");
+
+    let (status, dashboard) = api.get("/api/dashboard").await;
+    assert_eq!(status, StatusCode::OK);
+    let accounts = dashboard.unwrap()["accounts"].as_array().unwrap().clone();
+    let by_name = |name: &str| {
+        accounts
+            .iter()
+            .find(|account| account["name"] == name)
+            .unwrap()
+            .clone()
+    };
+    assert_eq!(by_name("Checking")["parent_account_id"], Value::Null);
+    assert_eq!(
+        by_name("Emergency fund")["parent_account_id"],
+        json!(wallet)
+    );
+}
+
+#[tokio::test]
 async fn dashboard_category_totals_and_date_range() {
     let api = seeded_dashboard_api().await;
 
