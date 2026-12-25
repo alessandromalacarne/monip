@@ -7,6 +7,8 @@ import type {
   Dashboard,
   Features,
   NewTransaction,
+  OpeningBalancePayload,
+  OpeningBalanceReport,
   PluggyAccount,
   PluggyCredentials,
   SyncPayload,
@@ -128,6 +130,14 @@ export const api = {
   },
   syncPluggy(payload: SyncPayload): Promise<SyncReport> {
     return request<SyncReport>('/api/pluggy/sync', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+  postPluggyOpeningBalance(
+    payload: OpeningBalancePayload,
+  ): Promise<OpeningBalanceReport> {
+    return request<OpeningBalanceReport>('/api/pluggy/opening-balance', {
       method: 'POST',
       body: JSON.stringify(payload),
     });

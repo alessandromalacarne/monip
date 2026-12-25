@@ -45,6 +45,8 @@
   let dateTo = $state('');
   let syncing = $state(false);
   let report = $state<SyncReport | null>(null);
+  let openingPosting = $state(false);
+  let openingMessage = $state<string | null>(null);
 
   const wallets = $derived(
     accounts.filter((account) => account.kind === 'wallet'),
@@ -56,6 +58,18 @@
     selectedPluggyAccount?.type === 'BANK' &&
       selectedPluggyAccount.currencyCode === 'BRL' &&
       walletAccountId !== '',
+  );
+  const selectedWalletName = $derived(
+    wallets.find((account) => account.id === Number(walletAccountId))?.name ??
+      'this wallet',
+  );
+  const totalSkipped = $derived(
+    report
+      ? report.skipped_pending +
+          report.skipped_no_counterparty +
+          report.skipped_unsupported +
+          report.skipped_name_collision
+      : 0,
   );
 
   async function handleUnauthorized(err: unknown): Promise<boolean> {
@@ -147,6 +161,7 @@
     syncing = true;
     actionError = null;
     report = null;
+    openingMessage = null;
 
     const payload: SyncPayload = {
       credentials,
@@ -167,6 +182,43 @@
       return;
     }
     syncing = false;
+  }
+
+  // Posts exactly the difference shown in the balance check — the
+  // amount printed on the button — never a silently recomputed number.
+  async function postOpeningBalance() {
+    const current = report;
+    if (!current || !current.implied_opening_cents) return;
+    const amount = current.implied_opening_cents;
+    openingPosting = true;
+    openingMessage = null;
+    try {
+      const result = await api.postPluggyOpeningBalance({
+        wallet_account_id: Number(walletAccountId),
+        pluggy_account_id: pluggyAccountId,
+        amount_cents: amount,
+      });
+      if (report === current) {
+        report = {
+          ...current,
+          wallet_balance_cents: result.already_posted
+            ? current.wallet_balance_cents
+            : current.wallet_balance_cents + amount,
+          implied_opening_cents: result.already_posted
+            ? current.implied_opening_cents
+            : 0,
+        };
+      }
+      openingMessage = result.already_posted
+        ? 'This opening balance was already posted earlier, so nothing was created again. Run the sync again to verify the difference.'
+        : `Opening balance posted. “${selectedWalletName}” is now ${formatCents(current.wallet_balance_cents + amount)} in Monip. Run the sync again to verify the difference is zero.`;
+    } catch (err) {
+      if (!(await handleUnauthorized(err))) {
+        actionError =
+          err instanceof Error ? err.message : 'Could not post opening balance';
+      }
+    }
+    openingPosting = false;
   }
 </script>
 
@@ -328,6 +380,85 @@
             <div class="flow-value">{report.skipped_name_collision}</div>
           </div>
         </div>
+        {#if report.pluggy_balance_cents !== null && report.implied_opening_cents !== null}
+          <div class="card" style="margin-top:20px">
+            <h3 style="margin-top:0">Balance check against Pluggy</h3>
+            <p>
+              Pluggy says this account has <strong>
+                {formatCents(report.pluggy_balance_cents)}
+              </strong> (read when this sync started).
+            </p>
+            <p>
+              Monip shows <strong>
+                {formatCents(report.wallet_balance_cents)}
+              </strong>
+              for “{selectedWalletName}”, counting only the transactions
+              imported so far.
+            </p>
+            {#if report.implied_opening_cents === 0}
+              <p>They match. Nothing to post.</p>
+              {#if openingMessage}
+                <p>{openingMessage}</p>
+              {/if}
+            {:else}
+              <p>
+                The difference is <strong>
+                  {formatCents(report.implied_opening_cents)}
+                </strong>
+                ({formatCents(report.pluggy_balance_cents)} − {formatCents(
+                  report.wallet_balance_cents,
+                )}). That difference is the balance from before the first
+                imported transaction.
+              </p>
+              <p class="muted">
+                Monip will not post this by itself. If you press the button
+                below, Monip creates exactly one transaction: {formatCents(
+                  report.implied_opening_cents,
+                )} to “{selectedWalletName}” and {formatCents(
+                  -report.implied_opening_cents,
+                )} to the equity account “Opening balance”, dated the day before your
+                earliest imported transaction. You can delete it later like any other
+                transaction. Pressing it again creates nothing.
+              </p>
+              <p class="muted">
+                This only covers the wallet itself. Money reserved in savings
+                buckets inside it has its own separate opening balances, which
+                Pluggy does not report — those stay as they are.
+              </p>
+              {#if totalSkipped > 0}
+                <p class="muted">
+                  Note: this sync skipped {totalSkipped}
+                  {totalSkipped === 1 ? 'transaction' : 'transactions'}. A
+                  missing transaction would be counted inside the difference
+                  above, so only post if those skips are expected — otherwise
+                  sync again first.
+                </p>
+              {/if}
+              {#if openingMessage}
+                <p>{openingMessage}</p>
+              {:else}
+                <button
+                  type="button"
+                  class="btn-primary"
+                  disabled={openingPosting}
+                  onclick={postOpeningBalance}
+                >
+                  {openingPosting
+                    ? 'Posting…'
+                    : `Post opening balance of ${formatCents(report.implied_opening_cents)}`}
+                </button>
+              {/if}
+            {/if}
+          </div>
+        {:else}
+          <div class="card" style="margin-top:20px">
+            <h3 style="margin-top:0">Balance check against Pluggy</h3>
+            <p class="muted">
+              Pluggy did not report a balance for this account, so Monip cannot
+              check whether the wallet matches.
+            </p>
+          </div>
+        {/if}
         {#if report.name_collisions.length > 0}
           <div class="warning-card" style="margin-top:20px">
             <h3 style="margin-top:0">Name collisions</h3>

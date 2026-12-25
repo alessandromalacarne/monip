@@ -74,6 +74,7 @@ export interface PluggyAccount {
   subtype: string | null;
   name: string;
   currencyCode: string | null;
+  balance: number | null;
 }
 
 export interface PluggyCredentials {
@@ -130,4 +131,21 @@ export interface SyncReport {
   skipped_name_collision: number;
   name_collisions: NameCollision[];
   skipped: SkippedTransaction[];
+  /** Pluggy's reported balance at sync start; null when not reported. */
+  pluggy_balance_cents: number | null;
+  /** Monip wallet balance after this import. */
+  wallet_balance_cents: number;
+  /** pluggy_balance_cents - wallet_balance_cents; null when unknown. */
+  implied_opening_cents: number | null;
+}
+
+export interface OpeningBalancePayload {
+  wallet_account_id: number;
+  pluggy_account_id: string;
+  amount_cents: number;
+}
+
+export interface OpeningBalanceReport {
+  already_posted: boolean;
+  transaction: Transaction;
 }
