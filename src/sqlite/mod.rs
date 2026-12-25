@@ -8,6 +8,7 @@ use crate::error::StoreError;
 
 mod accounts;
 mod categories;
+mod sync;
 mod transactions;
 
 pub struct SqliteStore {

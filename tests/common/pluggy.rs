@@ -154,6 +154,7 @@ impl Api {
         );
         let accounts: Arc<dyn AccountStore> = store.clone();
         let categories: Arc<dyn CategoryStore> = store.clone();
+        let import_store: Arc<dyn monip::sync::ImportStore> = store.clone();
         let transactions: Arc<dyn TransactionStore> = store;
         let mut state = AppState::new(
             accounts.clone(),
@@ -165,8 +166,7 @@ impl Api {
             state = state.with_pluggy_sync(Some(Arc::new(PluggySync::new(
                 Arc::new(fake),
                 ITEM_ID.to_string(),
-                accounts,
-                transactions,
+                import_store,
             ))));
         }
         Self { app: router(state) }
