@@ -137,10 +137,10 @@ pub(super) fn target_name(tx: &PluggyTransaction) -> Option<String> {
     // is skipped precisely because of that guard, but reporting
     // should still name the bucket it claimed to move money to.
     for rule in DESCRIPTION_RULES.iter().flat_map(|pack| pack.iter()) {
-        if matches!(rule.target, TargetKind::Savings) {
-            if let Some(name) = rule_name(rule, &description) {
-                return Some(name);
-            }
+        if matches!(rule.target, TargetKind::Savings)
+            && let Some(name) = rule_name(rule, &description)
+        {
+            return Some(name);
         }
     }
     if let Some(name) = counterparty_name(tx) {
