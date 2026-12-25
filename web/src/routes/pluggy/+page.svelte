@@ -391,6 +391,15 @@
 {/if}
 
 <style>
+  .page-head {
+    margin-top: 22px;
+    margin-bottom: 22px;
+  }
+
+  .page-head h1 {
+    margin-top: 0;
+  }
+
   form.card h2 {
     margin-top: 0;
   }
@@ -421,12 +430,27 @@
 
   .sync-form {
     flex-direction: column;
+    flex-wrap: nowrap;
     align-items: stretch;
+    box-sizing: border-box;
+    min-width: 0;
     margin-top: 0;
   }
 
   .sync-form > label {
     flex: none;
+    min-width: 0;
+  }
+
+  .sync-form select,
+  .sync-form input {
+    box-sizing: border-box;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .date-row > label {
+    min-width: 0;
   }
 
   .date-row {
