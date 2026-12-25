@@ -110,14 +110,25 @@ async fn category_totals_for(
         .into_iter()
         .map(|category| (category.id, category))
         .collect();
-    let mut category_totals = Vec::new();
-    for (category_id, amount_cents) in state.transactions.category_totals(from, to).await? {
-        if let Some(category) = categories.get(&category_id) {
-            category_totals.push(CategoryTotal {
-                category: category.clone(),
-                amount_cents,
-            });
-        }
+    let totals = state.transactions.category_totals(from, to).await?;
+    resolve_category_totals(&categories, totals)
+}
+
+fn resolve_category_totals(
+    categories: &HashMap<i64, Category>,
+    totals: Vec<(i64, i64)>,
+) -> Result<Vec<CategoryTotal>, AppError> {
+    let mut category_totals = Vec::with_capacity(totals.len());
+    for (category_id, amount_cents) in totals {
+        let category = categories.get(&category_id).ok_or_else(|| {
+            AppError::internal(format!(
+                "category total references missing category {category_id}"
+            ))
+        })?;
+        category_totals.push(CategoryTotal {
+            category: category.clone(),
+            amount_cents,
+        });
     }
     Ok(category_totals)
 }
@@ -135,4 +146,35 @@ async fn dashboard(
         category_totals,
         net_worth_cents,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn categories() -> HashMap<i64, Category> {
+        HashMap::from([(
+            1,
+            Category {
+                id: 1,
+                name: "Groceries".to_string(),
+            },
+        )])
+    }
+
+    #[test]
+    fn resolve_category_totals_keeps_known_categories() {
+        let totals = resolve_category_totals(&categories(), vec![(1, -500)])
+            .expect("known category resolves");
+        assert_eq!(totals.len(), 1);
+        assert_eq!(totals[0].category.name, "Groceries");
+        assert_eq!(totals[0].amount_cents, -500);
+    }
+
+    #[test]
+    fn resolve_category_totals_rejects_missing_category() {
+        let error = resolve_category_totals(&categories(), vec![(99, -500)])
+            .expect_err("missing category must fail loudly instead of being dropped");
+        assert!(matches!(error, AppError::Internal(_)), "{error:?}");
+    }
 }

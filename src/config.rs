@@ -1,6 +1,6 @@
 use std::env;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Config {
     pub bind: String,
     pub database_url: String,
@@ -9,6 +9,18 @@ pub struct Config {
     /// Pluggy API base URL. Server-side only: clients supply credentials,
     /// never the base URL (the server must not post secrets to arbitrary URLs).
     pub pluggy_base_url: String,
+}
+
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("bind", &self.bind)
+            .field("database_url", &self.database_url)
+            .field("token", &"[redacted]")
+            .field("web_dir", &self.web_dir)
+            .field("pluggy_base_url", &self.pluggy_base_url)
+            .finish()
+    }
 }
 
 impl Config {
@@ -41,4 +53,23 @@ fn non_empty_var(name: &str) -> Option<String> {
         .ok()
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn debug_does_not_print_token() {
+        let config = Config {
+            bind: "127.0.0.1:3000".to_string(),
+            database_url: "sqlite://monip.db".to_string(),
+            token: "dummy-token".to_string(),
+            web_dir: "web/dist".to_string(),
+            pluggy_base_url: "https://api.pluggy.ai".to_string(),
+        };
+        let rendered = format!("{config:?}");
+        assert!(!rendered.contains("dummy-token"), "{rendered}");
+        assert!(rendered.contains("127.0.0.1:3000"), "{rendered}");
+    }
 }
