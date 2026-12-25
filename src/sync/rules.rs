@@ -79,6 +79,30 @@ const MERCADO_PAGO_RULES: &[DescriptionRule] = &[
         name: NameSource::Remainder,
     },
     DescriptionRule {
+        prefix: "Transferência Pix recebida ",
+        sign: Sign::Any,
+        target: TargetKind::External,
+        name: NameSource::Remainder,
+    },
+    DescriptionRule {
+        prefix: "Transferência recebida ",
+        sign: Sign::Any,
+        target: TargetKind::External,
+        name: NameSource::Remainder,
+    },
+    DescriptionRule {
+        prefix: "Transferência enviada ",
+        sign: Sign::Any,
+        target: TargetKind::External,
+        name: NameSource::Remainder,
+    },
+    DescriptionRule {
+        prefix: "Transferência cancelada ",
+        sign: Sign::Any,
+        target: TargetKind::External,
+        name: NameSource::Remainder,
+    },
+    DescriptionRule {
         prefix: "Pagamento ",
         sign: Sign::Any,
         target: TargetKind::External,
@@ -266,6 +290,26 @@ mod tests {
         assert_eq!(
             import_target(&sample(-6.0, "pagamento Padaria Exemplo")),
             Ok(Some(ImportTarget::External("Padaria Exemplo".to_string())))
+        );
+    }
+
+    #[test]
+    fn transferencia_descriptions_classify_as_external_remainder() {
+        assert_eq!(
+            import_target(&sample(15.90, "Transferência Pix recebida Ana Souza")),
+            Ok(Some(ImportTarget::External("Ana Souza".to_string())))
+        );
+        assert_eq!(
+            import_target(&sample(250.0, "Transferência recebida Bruno Lima")),
+            Ok(Some(ImportTarget::External("Bruno Lima".to_string())))
+        );
+        assert_eq!(
+            import_target(&sample(-80.0, "Transferência enviada Ana Souza")),
+            Ok(Some(ImportTarget::External("Ana Souza".to_string())))
+        );
+        assert_eq!(
+            import_target(&sample(-3.50, "Transferência cancelada Bruno Lima")),
+            Ok(Some(ImportTarget::External("Bruno Lima".to_string())))
         );
     }
 
