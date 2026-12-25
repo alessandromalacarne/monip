@@ -1,9 +1,11 @@
-export type AccountKind = 'wallet' | 'external' | 'equity';
+export type AccountKind = 'wallet' | 'savings' | 'external' | 'equity';
 
 export interface Account {
   id: number;
   name: string;
   kind: AccountKind;
+  /** Wallet a savings account lives inside; null for other kinds. */
+  parent_account_id: number | null;
 }
 
 export interface Category {
@@ -14,6 +16,7 @@ export interface Category {
 export interface AccountPayload {
   name: string;
   kind: AccountKind;
+  parent_account_id?: number | null;
 }
 
 export interface CategoryPayload {
@@ -103,7 +106,8 @@ export type SkippedReason =
   | 'unsupported_amount'
   | 'invalid_date'
   | 'no_counterparty'
-  | 'name_collision';
+  | 'name_collision'
+  | 'sign_mismatch';
 
 export interface SkippedTransaction {
   pluggy_id: string;
