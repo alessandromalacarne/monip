@@ -368,56 +368,161 @@ fn colliding_transactions() -> Vec<PluggyTransaction> {
     ]
 }
 
-#[tokio::test]
-async fn sync_skips_and_reports_counterparty_name_collisions() {
+async fn create_account(api: &Api, name: &str, kind: &str, parent_account_id: Option<i64>) -> i64 {
+    let mut payload = json!({ "name": name, "kind": kind });
+    if let Some(parent) = parent_account_id {
+        payload["parent_account_id"] = json!(parent);
+    }
+    let (status, body) = api.send(Method::POST, "/api/accounts", Some(payload)).await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    body.unwrap()["id"].as_i64().unwrap()
+}
+
+async fn accounts_named(api: &Api, name: &str) -> Vec<Value> {
+    let (status, accounts) = api.send(Method::GET, "/api/accounts", None).await;
+    assert_eq!(status, StatusCode::OK, "{accounts:?}");
+    accounts
+        .unwrap()
+        .as_array()
+        .expect("accounts array")
+        .iter()
+        .filter(|account| account["name"] == name)
+        .cloned()
+        .collect()
+}
+
+async fn account_named(api: &Api, name: &str) -> Value {
+    let matches = accounts_named(api, name).await;
+    assert_eq!(matches.len(), 1, "accounts named {name}: {matches:?}");
+    matches.into_iter().next().unwrap()
+}
+
+async fn counterparty_account_ids(api: &Api, description: &str, wallet_id: i64) -> Vec<i64> {
+    let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let txs = txs.unwrap();
+    let tx = txs
+        .as_array()
+        .expect("transactions array")
+        .iter()
+        .find(|tx| tx["description"] == description)
+        .unwrap_or_else(|| panic!("transaction {description} not found in {txs:?}"));
+    tx["legs"]
+        .as_array()
+        .expect("legs array")
+        .iter()
+        .map(|leg| leg["account_id"].as_i64().expect("leg account_id"))
+        .filter(|account_id| *account_id != wallet_id)
+        .collect()
+}
+
+async fn sync_colliding_transactions() -> (Api, i64, i64, Value) {
     let mut fake = fake_pluggy();
     fake.transactions = colliding_transactions();
 
     let api = Api::new(Some(fake)).await;
     let wallet_id = api.wallet().await;
-    let (status, body) = api
-        .send(
-            Method::POST,
-            "/api/accounts",
-            Some(json!({ "name": "Initial Capital", "kind": "equity" })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::CREATED, "{body:?}");
-    let equity_id = body.unwrap()["id"].as_i64().unwrap();
+    let equity_id = create_account(&api, "Initial Capital", "equity", None).await;
+
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    (api, wallet_id, equity_id, body.unwrap())
+}
+
+#[tokio::test]
+async fn sync_imports_counterparty_name_collisions_under_suffixed_external_accounts() {
+    let (api, wallet_id, equity_id, body) = sync_colliding_transactions().await;
+
+    // Colliding rows import too, under a suffixed external account: account
+    // names are unique and both legs cannot land on the wallet itself.
+    assert_eq!(body["created"], 4);
+    assert_eq!(body["skipped_name_collision"], 0);
+    assert_eq!(body["name_collisions"].as_array().unwrap().len(), 0);
+    assert_eq!(body["skipped"].as_array().unwrap().len(), 0);
+
+    let wallet_named = account_named(&api, "Mercado Pago (external)").await;
+    assert_eq!(wallet_named["kind"], "external");
+    let wallet_named_id = wallet_named["id"].as_i64().unwrap();
+    assert_ne!(wallet_named_id, wallet_id);
+    let equity_named = account_named(&api, "Initial Capital (external)").await;
+    assert_eq!(equity_named["kind"], "external");
+    assert_ne!(equity_named["id"].as_i64().unwrap(), equity_id);
+
+    // Both wallet-colliding rows land on the one suffixed external account.
+    for description in ["Pix recebido", "Pix enviado"] {
+        assert_eq!(
+            counterparty_account_ids(&api, description, wallet_id).await,
+            vec![wallet_named_id]
+        );
+    }
+}
+
+#[tokio::test]
+async fn sync_reuses_suffixed_external_accounts_on_resync() {
+    let (api, wallet_id, _equity_id, _body) = sync_colliding_transactions().await;
+    let wallet_named_id = account_named(&api, "Mercado Pago (external)").await["id"]
+        .as_i64()
+        .unwrap();
+    let equity_named_id = account_named(&api, "Initial Capital (external)").await["id"]
+        .as_i64()
+        .unwrap();
 
     let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
-    assert_eq!(body["created"], 1);
-    assert_eq!(body["skipped_name_collision"], 3);
+    assert_eq!(body["created"], 0);
+    assert_eq!(body["duplicates"], 4);
+    assert_eq!(body["skipped_name_collision"], 0);
 
-    let collisions = body["name_collisions"]
-        .as_array()
-        .expect("collisions array");
-    assert_eq!(collisions.len(), 2, "{collisions:?}");
-    assert_eq!(collisions[0]["name"], "Mercado Pago");
-    assert_eq!(collisions[0]["account_id"], wallet_id);
-    assert_eq!(collisions[0]["kind"], "wallet");
-    assert_eq!(collisions[1]["name"], "Initial Capital");
-    assert_eq!(collisions[1]["account_id"], equity_id);
-    assert_eq!(collisions[1]["kind"], "equity");
+    for (name, id) in [
+        ("Mercado Pago (external)", wallet_named_id),
+        ("Initial Capital (external)", equity_named_id),
+    ] {
+        let matches = accounts_named(&api, name).await;
+        assert_eq!(matches.len(), 1, "{matches:?}");
+        assert_eq!(matches[0]["id"].as_i64().unwrap(), id);
+    }
+}
 
-    // Each colliding transaction also appears in `skipped` with its reason.
-    let skipped = body["skipped"].as_array().expect("skipped array");
-    assert_eq!(skipped.len(), 3, "{skipped:?}");
-    assert!(
-        skipped
-            .iter()
-            .all(|entry| entry["reason"] == "name_collision")
-    );
-    let collide = skipped
-        .iter()
-        .find(|entry| entry["pluggy_id"] == "tx-collide-equity")
-        .expect("collision entry");
-    assert_eq!(collide["counterparty"], "Initial Capital");
+#[tokio::test]
+async fn sync_skips_savings_name_owned_by_another_wallet() {
+    let mut fake = fake_pluggy();
+    fake.transactions = vec![tx(
+        "tx-savings-collide",
+        Some("prov-savings-collide"),
+        -42.0,
+        "Dinheiro reservado Cofrinho de exemplo",
+        None,
+    )];
+    let api = Api::new(Some(fake)).await;
+    let wallet_id = api.wallet().await;
+    let other_wallet_id = create_account(&api, "Other Wallet", "wallet", None).await;
+    let bucket_id = create_account(
+        &api,
+        "Cofrinho de exemplo",
+        "savings",
+        Some(other_wallet_id),
+    )
+    .await;
 
-    // The non-colliding row still imports; the sync does not abort.
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["created"], 0);
+    assert_eq!(body["skipped_name_collision"], 1);
+
+    let collisions = body["name_collisions"].as_array().unwrap();
+    assert_eq!(collisions.len(), 1, "{collisions:?}");
+    assert_eq!(collisions[0]["name"], "Cofrinho de exemplo");
+    assert_eq!(collisions[0]["account_id"], bucket_id);
+    assert_eq!(collisions[0]["kind"], "savings");
+
+    let skipped = body["skipped"].as_array().unwrap();
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
+    assert_eq!(skipped[0]["reason"], "name_collision");
+    assert_eq!(skipped[0]["counterparty"], "Cofrinho de exemplo");
+
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(txs.unwrap().as_array().unwrap().len(), 1);
+    assert_eq!(txs.unwrap().as_array().unwrap().len(), 0);
 }

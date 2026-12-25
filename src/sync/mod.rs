@@ -91,11 +91,12 @@ pub struct SkippedTransaction {
     pub counterparty: Option<String>,
 }
 
-/// A target name that is already used by an account that is not the
-/// import target (a non-external account for external targets, or a
-/// savings bucket of another wallet). Such rows are skipped (and
+/// A savings target name that is already used by an account that is not
+/// a savings bucket of the synced wallet. Such rows are skipped (and
 /// counted in `skipped_name_collision`) so the sync can report
-/// exactly which existing account blocked them.
+/// exactly which existing account blocked them. External targets never
+/// collide this way: a name taken by a non-external account imports
+/// under a suffixed external account instead.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NameCollision {
     pub name: String,
@@ -163,22 +164,40 @@ impl ExternalAccounts {
         target: &ImportTarget,
         wallet_account_id: i64,
     ) -> Result<ExternalLookup, SyncError> {
-        let name = target.name();
-        if let Some(account) = self.by_name.get(name) {
-            return Ok(match target {
-                ImportTarget::External(_) => lookup_for(account.clone()),
-                ImportTarget::Savings(_) => savings_lookup_for(account.clone(), wallet_account_id),
-            });
-        }
         let (kind, parent_account_id) = match target {
             ImportTarget::External(_) => (AccountKind::External, None),
             ImportTarget::Savings(_) => (AccountKind::Savings, Some(wallet_account_id)),
         };
+        // Account names are unique and both legs cannot land on the
+        // account that already owns the name, so an external target
+        // whose name is taken by a non-external account (the synced
+        // wallet, equity, another wallet's bucket) imports under a
+        // suffixed external account, reused on later rows and syncs.
+        let name = match target {
+            ImportTarget::External(original) => {
+                let mut candidate = original.clone();
+                loop {
+                    match self.by_name.get(&candidate) {
+                        None => break candidate,
+                        Some(account) if account.kind == AccountKind::External => {
+                            return Ok(ExternalLookup::External(account.id));
+                        }
+                        Some(_) => candidate = format!("{candidate} (external)"),
+                    }
+                }
+            }
+            ImportTarget::Savings(name) => {
+                if let Some(account) = self.by_name.get(name) {
+                    return Ok(savings_lookup_for(account.clone(), wallet_account_id));
+                }
+                name.clone()
+            }
+        };
         let account = session
-            .create_account(name, kind, parent_account_id)
+            .create_account(&name, kind, parent_account_id)
             .await?;
         let lookup = ExternalLookup::External(account.id);
-        self.by_name.insert(name.to_string(), account);
+        self.by_name.insert(name, account);
         Ok(lookup)
     }
 }
@@ -450,18 +469,6 @@ fn new_imported_transaction(
 fn savings_lookup_for(account: Account, wallet_account_id: i64) -> ExternalLookup {
     if account.kind == AccountKind::Savings && account.parent_account_id == Some(wallet_account_id)
     {
-        ExternalLookup::External(account.id)
-    } else {
-        ExternalLookup::Collision(NameCollision {
-            name: account.name.clone(),
-            account_id: account.id,
-            kind: account.kind.as_str().to_string(),
-        })
-    }
-}
-
-fn lookup_for(account: Account) -> ExternalLookup {
-    if account.kind == AccountKind::External {
         ExternalLookup::External(account.id)
     } else {
         ExternalLookup::Collision(NameCollision {
