@@ -25,6 +25,7 @@
     invalid_date: 'Invalid date',
     no_counterparty: 'No counterparty',
     name_collision: 'Name collision',
+    sign_mismatch: 'Sign mismatch',
   };
 
   let accounts = $state<Account[]>([]);

@@ -5,8 +5,8 @@ import TransferForm from './TransferForm.svelte';
 import type { Account, NewTransaction } from '../../lib/types';
 
 const accounts: Account[] = [
-  { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' },
+  { id: 1, name: 'Wallet', kind: 'wallet', parent_account_id: null },
+  { id: 2, name: 'Padaria', kind: 'external', parent_account_id: null },
 ];
 
 afterEach(() => cleanup());

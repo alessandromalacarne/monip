@@ -11,8 +11,8 @@ import OperationScreen from './OperationScreen.svelte';
 import type { Account, Category, NewTransaction } from '../../lib/types';
 
 const accounts: Account[] = [
-  { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' },
+  { id: 1, name: 'Wallet', kind: 'wallet', parent_account_id: null },
+  { id: 2, name: 'Padaria', kind: 'external', parent_account_id: null },
 ];
 
 function setup(
@@ -27,9 +27,9 @@ function setup(
 }
 
 const threeAccounts: Account[] = [
-  { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' },
-  { id: 3, name: 'Bank', kind: 'external' },
+  { id: 1, name: 'Wallet', kind: 'wallet', parent_account_id: null },
+  { id: 2, name: 'Padaria', kind: 'external', parent_account_id: null },
+  { id: 3, name: 'Bank', kind: 'external', parent_account_id: null },
 ];
 
 async function typeSearch(text: string) {

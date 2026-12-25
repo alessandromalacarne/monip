@@ -48,9 +48,9 @@ const storedCredentials = {
 };
 
 const walletAccounts = [
-  { id: 1, name: 'Wallet', kind: 'wallet' },
-  { id: 2, name: 'Padaria', kind: 'external' },
-  { id: 3, name: 'Savings', kind: 'wallet' },
+  { id: 1, name: 'Wallet', kind: 'wallet', parent_account_id: null },
+  { id: 2, name: 'Padaria', kind: 'external', parent_account_id: null },
+  { id: 3, name: 'Savings', kind: 'wallet', parent_account_id: null },
 ];
 
 const pluggyAccounts = [
@@ -107,7 +107,14 @@ const reportWithSkipped = {
   duplicates: 1,
   skipped_pending: 1,
   skipped_no_counterparty: 1,
-  name_collisions: [{ name: 'Loja do Ze', account_id: 1, kind: 'wallet' }],
+  name_collisions: [
+    {
+      name: 'Loja do Ze',
+      account_id: 1,
+      kind: 'wallet',
+      parent_account_id: null,
+    },
+  ],
   skipped: [
     {
       pluggy_id: 'tx-pending',

@@ -11,7 +11,14 @@
   let loading = $state(true);
   let name = $state('');
   let kind = $state<AccountKind>('wallet');
+  let parentAccountId = $state('');
   let editingId = $state<number | null>(null);
+
+  const wallets = $derived(
+    accounts.filter(
+      (account) => account.kind === 'wallet' && account.id !== editingId,
+    ),
+  );
   let confirmDeleteId = $state<number | null>(null);
   let submitting = $state(false);
 
@@ -45,6 +52,10 @@
     editingId = account.id;
     name = account.name;
     kind = account.kind;
+    parentAccountId =
+      account.parent_account_id !== null
+        ? String(account.parent_account_id)
+        : '';
     confirmDeleteId = null;
     actionError = null;
   }
@@ -53,6 +64,7 @@
     editingId = null;
     name = '';
     kind = 'wallet';
+    parentAccountId = '';
   }
 
   async function submit(event: SubmitEvent) {
@@ -61,7 +73,11 @@
     submitting = true;
     actionError = null;
     try {
-      const payload = { name: name.trim(), kind };
+      const payload = {
+        name: name.trim(),
+        kind,
+        parent_account_id: kind === 'savings' ? Number(parentAccountId) : null,
+      };
       if (editingId !== null) {
         await api.updateAccount(editingId, payload);
       } else {
@@ -119,11 +135,28 @@
       Kind
       <select bind:value={kind}>
         <option value="wallet">wallet</option>
+        <option value="savings">savings</option>
         <option value="external">external</option>
         <option value="equity">equity</option>
       </select>
     </label>
-    <button type="submit" disabled={submitting || !name.trim()}>
+    {#if kind === 'savings'}
+      <label>
+        Parent wallet
+        <select bind:value={parentAccountId} required>
+          <option value="">Choose a wallet…</option>
+          {#each wallets as account (account.id)}
+            <option value={String(account.id)}>{account.name}</option>
+          {/each}
+        </select>
+      </label>
+    {/if}
+    <button
+      type="submit"
+      disabled={submitting ||
+        !name.trim() ||
+        (kind === 'savings' && parentAccountId === '')}
+    >
       {editingId !== null ? 'Save account' : 'Add account'}
     </button>
     {#if editingId !== null}
