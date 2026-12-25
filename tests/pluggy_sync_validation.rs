@@ -299,11 +299,11 @@ async fn concurrent_imports_of_same_external_id_count_duplicates_not_errors() {
     let url = format!("sqlite://{}", path.display());
     let store = Arc::new(SqliteStore::connect(&url).await.expect("connect file db"));
     let wallet = store
-        .create_account("Mercado Pago", monip::account::AccountKind::Wallet)
+        .create_account("Mercado Pago", monip::account::AccountKind::Wallet, None)
         .await
         .expect("wallet");
     let external = store
-        .create_account("Padaria", monip::account::AccountKind::External)
+        .create_account("Padaria", monip::account::AccountKind::External, None)
         .await
         .expect("external");
 

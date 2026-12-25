@@ -83,7 +83,7 @@ async fn accounts_with_balances(
     let mut accounts_with_balance = Vec::with_capacity(accounts.len());
     for account in accounts {
         let balance_cents = balances.get(&account.id).copied().unwrap_or(0);
-        if account.kind == AccountKind::Wallet {
+        if account.kind.counts_toward_net_worth() {
             net_worth_cents = net_worth_cents
                 .checked_add(balance_cents)
                 .ok_or_else(|| AppError::internal("net worth overflow"))?;

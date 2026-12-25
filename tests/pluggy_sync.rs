@@ -338,7 +338,7 @@ async fn sqlite_migrations_are_idempotent_on_reopen() {
 
     let store = SqliteStore::connect(&url).await.expect("first connect");
     store
-        .create_account("Mercado Pago", monip::account::AccountKind::Wallet)
+        .create_account("Mercado Pago", monip::account::AccountKind::Wallet, None)
         .await
         .expect("create account");
     drop(store);
