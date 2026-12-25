@@ -195,10 +195,14 @@ counterparty if derivable, and a `reason` (`pending`, `unknown_status`,
 `unsupported_amount`, `invalid_date`, `no_counterparty`, `name_collision`,
 or `sign_mismatch`); the `skipped_*` counters are the per-reason totals of
 that list. The list is returned only with that sync's response — it is
-not stored. A counterparty name that an existing wallet or
-equity account already uses is likewise skipped and counted, and listed
-in `name_collisions` with that account's id and kind so the collision can
-be resolved; the sync continues with the remaining rows. Credit-card accounts are listed by
+not stored. A savings name that an existing account that is not a savings
+bucket of the synced wallet already uses is likewise skipped and counted,
+and listed in `name_collisions` with that account's id and kind so the
+collision can be resolved; the sync continues with the remaining rows. An
+external counterparty whose name matches an existing non-external account
+(a wallet, equity, or another wallet's bucket) instead imports under a
+suffixed `<name> (external)` external account, reused by later rows and
+syncs. Credit-card accounts are listed by
 `/api/pluggy/accounts` but rejected by sync. Re-running a sync over the
 same window is safe: duplicates are detected by Pluggy's `providerId`
 (Open Finance) or transaction id and counted, not re-created. Categories
