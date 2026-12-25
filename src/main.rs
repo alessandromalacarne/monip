@@ -8,7 +8,7 @@ use monip::config::Config;
 use monip::pluggy::HttpPluggyClient;
 use monip::sqlite::SqliteStore;
 #[cfg(feature = "pluggy")]
-use monip::sync::PluggySync;
+use monip::sync::{ImportStore, PluggySync};
 use monip::transaction::TransactionStore;
 
 #[tokio::main]
@@ -24,7 +24,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let store = Arc::new(SqliteStore::connect(&config.database_url).await?);
     let accounts: Arc<dyn AccountStore> = store.clone();
     let categories: Arc<dyn CategoryStore> = store.clone();
-    let transactions: Arc<dyn TransactionStore> = store;
+    let transactions: Arc<dyn TransactionStore> = store.clone();
     let state = AppState::new(
         accounts.clone(),
         categories,
@@ -34,8 +34,9 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     .with_web_dir(config.web_dir.clone());
     #[cfg(feature = "pluggy")]
     let state = {
+        let import_store: Arc<dyn ImportStore> = store;
         let client = HttpPluggyClient::new(config.pluggy_base_url.clone())?;
-        let sync = Arc::new(PluggySync::new(Arc::new(client), accounts, transactions));
+        let sync = Arc::new(PluggySync::new(Arc::new(client), import_store));
         state.with_pluggy_sync(Some(sync))
     };
     let listener = tokio::net::TcpListener::bind(&config.bind).await?;

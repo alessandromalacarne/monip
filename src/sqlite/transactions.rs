@@ -117,6 +117,44 @@ async fn insert_imported_header(
     }
 }
 
+/// `create_imported_transaction` without its own BEGIN/COMMIT: runs on the
+/// caller's connection (and transaction, if any), so a whole-sync session
+/// can import many rows atomically.
+pub(super) async fn create_imported_on(
+    conn: &mut SqliteConnection,
+    source: &str,
+    external_id: &str,
+    new: NewTransaction,
+) -> Result<Option<Transaction>, StoreError> {
+    let existing: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM transactions WHERE source = ? AND external_id = ?",
+    )
+    .bind(source)
+    .bind(external_id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    if existing > 0 {
+        return Ok(None);
+    }
+    validate_references(conn, &new).await?;
+
+    let timestamp = now();
+    let Some(id) = insert_imported_header(conn, source, external_id, &new, &timestamp).await?
+    else {
+        return Ok(None);
+    };
+    let legs = insert_legs(conn, id, &new.legs).await?;
+
+    Ok(Some(Transaction {
+        id,
+        date: new.date.clone(),
+        description: new.description.clone(),
+        category_id: new.category_id,
+        legs,
+    }))
+}
+
 #[async_trait]
 impl TransactionStore for SqliteStore {
     async fn list_transactions(&self) -> Result<Vec<Transaction>, StoreError> {
@@ -233,35 +271,9 @@ impl TransactionStore for SqliteStore {
             .begin_with("BEGIN IMMEDIATE")
             .await
             .map_err(map_db)?;
-        let existing: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM transactions WHERE source = ? AND external_id = ?",
-        )
-        .bind(source)
-        .bind(external_id)
-        .fetch_one(&mut *db)
-        .await
-        .map_err(map_db)?;
-        if existing > 0 {
-            return Ok(None);
-        }
-        validate_references(&mut db, &new).await?;
-
-        let timestamp = now();
-        let Some(id) =
-            insert_imported_header(&mut db, source, external_id, &new, &timestamp).await?
-        else {
-            return Ok(None);
-        };
-        let legs = insert_legs(&mut db, id, &new.legs).await?;
+        let created = create_imported_on(&mut db, source, external_id, new).await?;
         db.commit().await.map_err(map_db)?;
-
-        Ok(Some(Transaction {
-            id,
-            date: new.date.clone(),
-            description: new.description.clone(),
-            category_id: new.category_id,
-            legs,
-        }))
+        Ok(created)
     }
 
     async fn update_transaction(

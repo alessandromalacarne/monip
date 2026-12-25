@@ -1,11 +1,13 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
+use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 
-use crate::account::{Account, AccountKind, AccountStore};
+use crate::account::{Account, AccountKind};
 use crate::error::StoreError;
 use crate::pluggy::{PluggyAccount, PluggyApi, PluggyCredentials, PluggyError, PluggyTransaction};
-use crate::transaction::{NewLeg, NewTransaction, TransactionStore};
+use crate::transaction::{NewLeg, NewTransaction, Transaction};
 
 mod http;
 mod mapping;
@@ -101,12 +103,87 @@ pub struct NameCollision {
     pub kind: String,
 }
 
+#[derive(Clone)]
 enum ExternalLookup {
     External(i64),
     Collision(NameCollision),
 }
 
-/// Synchronizes transactions from a Pluggy item into the ledger.
+/// Store that can run one whole Pluggy import in a single transaction:
+/// `begin_import` opens the transaction, and dropping the session without
+/// committing rolls everything it did back. Implementations must run every
+/// session operation on that one transaction's connection.
+#[async_trait]
+pub trait ImportStore: Send + Sync {
+    async fn begin_import(&self) -> Result<Box<dyn ImportSession>, StoreError>;
+}
+
+/// One in-flight import transaction. See [`ImportStore`].
+#[async_trait]
+pub trait ImportSession: Send {
+    async fn list_accounts(&mut self) -> Result<Vec<Account>, StoreError>;
+    async fn get_account(&mut self, id: i64) -> Result<Option<Account>, StoreError>;
+    async fn create_account(
+        &mut self,
+        name: &str,
+        kind: AccountKind,
+        parent_account_id: Option<i64>,
+    ) -> Result<Account, StoreError>;
+    async fn create_imported_transaction(
+        &mut self,
+        source: &str,
+        external_id: &str,
+        new: NewTransaction,
+    ) -> Result<Option<Transaction>, StoreError>;
+    async fn commit(self: Box<Self>) -> Result<(), StoreError>;
+}
+
+/// Per-sync snapshot of account-name → external/collision lookup, loaded
+/// with a single `list_accounts` call so importing N transactions does not
+/// re-list (and re-scan) the accounts for each one. Accounts created
+/// during the sync are inserted into the snapshot.
+struct ExternalAccounts {
+    by_name: HashMap<String, Account>,
+}
+
+impl ExternalAccounts {
+    async fn load(session: &mut dyn ImportSession) -> Result<Self, SyncError> {
+        let all = session.list_accounts().await?;
+        Ok(Self {
+            by_name: all
+                .into_iter()
+                .map(|account| (account.name.clone(), account))
+                .collect(),
+        })
+    }
+
+    async fn find_or_create(
+        &mut self,
+        session: &mut dyn ImportSession,
+        target: &ImportTarget,
+        wallet_account_id: i64,
+    ) -> Result<ExternalLookup, SyncError> {
+        let name = target.name();
+        if let Some(account) = self.by_name.get(name) {
+            return Ok(match target {
+                ImportTarget::External(_) => lookup_for(account.clone()),
+                ImportTarget::Savings(_) => savings_lookup_for(account.clone(), wallet_account_id),
+            });
+        }
+        let (kind, parent_account_id) = match target {
+            ImportTarget::External(_) => (AccountKind::External, None),
+            ImportTarget::Savings(_) => (AccountKind::Savings, Some(wallet_account_id)),
+        };
+        let account = session
+            .create_account(name, kind, parent_account_id)
+            .await?;
+        let lookup = ExternalLookup::External(account.id);
+        self.by_name.insert(name.to_string(), account);
+        Ok(lookup)
+    }
+}
+
+/// Synchronizes transactions from one Pluggy item into the ledger.
 ///
 /// Credentials and the Pluggy account are chosen per call: the item comes
 /// from the caller's `PluggyCredentials`, and the account is mapped to a
@@ -114,21 +191,12 @@ enum ExternalLookup {
 /// account mapping yet.
 pub struct PluggySync {
     client: Arc<dyn PluggyApi>,
-    accounts: Arc<dyn AccountStore>,
-    transactions: Arc<dyn TransactionStore>,
+    store: Arc<dyn ImportStore>,
 }
 
 impl PluggySync {
-    pub fn new(
-        client: Arc<dyn PluggyApi>,
-        accounts: Arc<dyn AccountStore>,
-        transactions: Arc<dyn TransactionStore>,
-    ) -> Self {
-        Self {
-            client,
-            accounts,
-            transactions,
-        }
+    pub fn new(client: Arc<dyn PluggyApi>, store: Arc<dyn ImportStore>) -> Self {
+        Self { client, store }
     }
 
     pub async fn list_accounts(
@@ -146,7 +214,6 @@ impl PluggySync {
         date_from: &str,
         date_to: &str,
     ) -> Result<SyncReport, SyncError> {
-        self.wallet_account(wallet_account_id).await?;
         self.pluggy_bank_account(credentials, pluggy_account_id)
             .await?;
 
@@ -155,16 +222,38 @@ impl PluggySync {
             .transactions(credentials, pluggy_account_id, date_from, date_to)
             .await?;
 
+        // One transaction for the whole import: the snapshot is loaded
+        // inside it and every account/transaction write runs on it, so a
+        // failure anywhere drops the session and imports nothing. The
+        // Pluggy fetch stays outside so the write lock is held only for
+        // the import loop.
+        let mut session = self.store.begin_import().await?;
+        self.wallet_account(&mut *session, wallet_account_id)
+            .await?;
+
+        let mut externals = ExternalAccounts::load(&mut *session).await?;
+
         let mut report = SyncReport::default();
         for tx in &fetched {
-            self.import_one(&mut report, wallet_account_id, tx).await?;
+            self.import_one(
+                &mut report,
+                &mut *session,
+                &mut externals,
+                wallet_account_id,
+                tx,
+            )
+            .await?;
         }
+        session.commit().await?;
         Ok(report)
     }
 
-    async fn wallet_account(&self, wallet_account_id: i64) -> Result<Account, SyncError> {
-        let wallet = self
-            .accounts
+    async fn wallet_account(
+        &self,
+        session: &mut dyn ImportSession,
+        wallet_account_id: i64,
+    ) -> Result<Account, SyncError> {
+        let wallet = session
             .get_account(wallet_account_id)
             .await?
             .ok_or_else(|| {
@@ -212,36 +301,24 @@ impl PluggySync {
     async fn import_one(
         &self,
         report: &mut SyncReport,
+        session: &mut dyn ImportSession,
+        externals: &mut ExternalAccounts,
         wallet_account_id: i64,
         tx: &PluggyTransaction,
     ) -> Result<(), SyncError> {
-        if !posted_or_record_skip(report, tx) {
-            return Ok(());
-        }
-        let Some(amount_cents) = supported_amount_cents(tx) else {
-            record_skip(report, tx, SkippedReason::UnsupportedAmount);
+        let Some((amount_cents, date, target)) = classify(report, tx) else {
             return Ok(());
         };
-        let Some(date) = pluggy_date(&tx.date) else {
-            record_skip(report, tx, SkippedReason::InvalidDate);
-            return Ok(());
-        };
-        let target = match import_target(tx) {
-            Ok(Some(target)) => target,
-            Ok(None) => {
-                record_skip(report, tx, SkippedReason::NoCounterparty);
-                return Ok(());
-            }
-            Err(()) => {
-                record_skip(report, tx, SkippedReason::SignMismatch);
-                return Ok(());
-            }
-        };
-        let Some(target_account_id) = self
-            .resolve_target_account(report, tx, &target, wallet_account_id)
+        let target_account_id = match externals
+            .find_or_create(session, &target, wallet_account_id)
             .await?
-        else {
-            return Ok(());
+        {
+            ExternalLookup::External(id) => id,
+            ExternalLookup::Collision(collision) => {
+                record_skip(report, tx, SkippedReason::NameCollision);
+                record_collision_name(report, collision);
+                return Ok(());
+            }
         };
         let new = new_imported_transaction(
             wallet_account_id,
@@ -251,8 +328,7 @@ impl PluggySync {
             tx,
             target.name(),
         );
-        match self
-            .transactions
+        match session
             .create_imported_transaction(SOURCE, &external_id(tx), new)
             .await?
         {
@@ -261,85 +337,36 @@ impl PluggySync {
         }
         Ok(())
     }
+}
 
-    /// Resolves the import target to an account id, creating it when
-    /// needed. A name collision records the skip and yields `None`.
-    async fn resolve_target_account(
-        &self,
-        report: &mut SyncReport,
-        tx: &PluggyTransaction,
-        target: &ImportTarget,
-        wallet_account_id: i64,
-    ) -> Result<Option<i64>, SyncError> {
-        let lookup = match target {
-            ImportTarget::External(name) => self.find_or_create_external(name).await?,
-            ImportTarget::Savings(name) => {
-                self.find_or_create_savings(name, wallet_account_id).await?
-            }
-        };
-        Ok(match lookup {
-            ExternalLookup::External(id) => Some(id),
-            ExternalLookup::Collision(collision) => {
-                record_skip(report, tx, SkippedReason::NameCollision);
-                record_collision_name(report, collision);
-                None
-            }
-        })
+/// Classifies one fetched transaction and returns its importable values.
+fn classify(
+    report: &mut SyncReport,
+    tx: &PluggyTransaction,
+) -> Option<(i64, String, ImportTarget)> {
+    if !posted_or_record_skip(report, tx) {
+        return None;
     }
-
-    async fn find_or_create_external(&self, name: &str) -> Result<ExternalLookup, SyncError> {
-        if let Some(account) = self.find_by_name(name).await? {
-            return Ok(lookup_for(account));
+    let Some(amount_cents) = supported_amount_cents(tx) else {
+        record_skip(report, tx, SkippedReason::UnsupportedAmount);
+        return None;
+    };
+    let Some(date) = pluggy_date(&tx.date) else {
+        record_skip(report, tx, SkippedReason::InvalidDate);
+        return None;
+    };
+    let target = match import_target(tx) {
+        Ok(Some(target)) => target,
+        Ok(None) => {
+            record_skip(report, tx, SkippedReason::NoCounterparty);
+            return None;
         }
-        match self
-            .accounts
-            .create_account(name, AccountKind::External, None)
-            .await
-        {
-            Ok(account) => Ok(ExternalLookup::External(account.id)),
-            // Lost a race with a concurrent writer creating the same name:
-            // reuse it if it is external, otherwise report the collision.
-            Err(StoreError::Conflict(_)) => match self.find_by_name(name).await? {
-                Some(account) => Ok(lookup_for(account)),
-                None => {
-                    Err(StoreError::Conflict(format!("account name {name} already exists")).into())
-                }
-            },
-            Err(err) => Err(err.into()),
+        Err(()) => {
+            record_skip(report, tx, SkippedReason::SignMismatch);
+            return None;
         }
-    }
-
-    /// Finds or creates the savings bucket `name` inside the synced
-    /// wallet. A same-named account that is not exactly that bucket
-    /// (wrong kind, or a bucket of another wallet) is a collision.
-    async fn find_or_create_savings(
-        &self,
-        name: &str,
-        wallet_account_id: i64,
-    ) -> Result<ExternalLookup, SyncError> {
-        if let Some(account) = self.find_by_name(name).await? {
-            return Ok(savings_lookup_for(account, wallet_account_id));
-        }
-        match self
-            .accounts
-            .create_account(name, AccountKind::Savings, Some(wallet_account_id))
-            .await
-        {
-            Ok(account) => Ok(ExternalLookup::External(account.id)),
-            Err(StoreError::Conflict(_)) => match self.find_by_name(name).await? {
-                Some(account) => Ok(savings_lookup_for(account, wallet_account_id)),
-                None => {
-                    Err(StoreError::Conflict(format!("account name {name} already exists")).into())
-                }
-            },
-            Err(err) => Err(err.into()),
-        }
-    }
-
-    async fn find_by_name(&self, name: &str) -> Result<Option<Account>, SyncError> {
-        let accounts = self.accounts.list_accounts().await?;
-        Ok(accounts.into_iter().find(|account| account.name == name))
-    }
+    };
+    Some((amount_cents, date, target))
 }
 
 /// True when the row is `POSTED`; otherwise records why it is not

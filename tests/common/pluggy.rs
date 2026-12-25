@@ -14,7 +14,7 @@ use monip::pluggy::{
     Party, PaymentData, PluggyAccount, PluggyApi, PluggyCredentials, PluggyError, PluggyTransaction,
 };
 use monip::sqlite::SqliteStore;
-use monip::sync::PluggySync;
+use monip::sync::{ImportStore, PluggySync};
 use monip::transaction::{NewLeg, NewTransaction, TransactionStore};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -171,6 +171,7 @@ impl Api {
         );
         let accounts: Arc<dyn AccountStore> = store.clone();
         let categories: Arc<dyn CategoryStore> = store.clone();
+        let import_store: Arc<dyn ImportStore> = store.clone();
         let transactions: Arc<dyn TransactionStore> = store;
         let mut state = AppState::new(
             accounts.clone(),
@@ -181,8 +182,7 @@ impl Api {
         if let Some(fake) = fake {
             state = state.with_pluggy_sync(Some(Arc::new(PluggySync::new(
                 Arc::new(fake),
-                accounts,
-                transactions,
+                import_store,
             ))));
         }
         Self { app: router(state) }
