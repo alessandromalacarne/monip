@@ -54,6 +54,8 @@ export interface AccountWithBalance {
   id: number;
   name: string;
   kind: AccountKind;
+  /** Wallet a savings account lives inside; null for other kinds. */
+  parent_account_id: number | null;
   balance_cents: number;
 }
 

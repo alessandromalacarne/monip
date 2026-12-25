@@ -17,6 +17,9 @@ pub struct AccountWithBalance {
     pub id: i64,
     pub name: String,
     pub kind: AccountKind,
+    /// The wallet a savings account lives inside; `None` for every
+    /// other kind.
+    pub parent_account_id: Option<i64>,
     pub balance_cents: i64,
 }
 
@@ -92,6 +95,7 @@ async fn accounts_with_balances(
             id: account.id,
             name: account.name,
             kind: account.kind,
+            parent_account_id: account.parent_account_id,
             balance_cents,
         });
     }
