@@ -238,6 +238,24 @@ impl Api {
         body.unwrap()["id"].as_i64().unwrap()
     }
 
+    pub async fn opening_balance(
+        &self,
+        wallet_id: i64,
+        pluggy_account: &str,
+        amount_cents: i64,
+    ) -> (StatusCode, Option<Value>) {
+        self.send(
+            Method::POST,
+            "/api/pluggy/opening-balance",
+            Some(json!({
+                "wallet_account_id": wallet_id,
+                "pluggy_account_id": pluggy_account,
+                "amount_cents": amount_cents,
+            })),
+        )
+        .await
+    }
+
     pub async fn sync(&self, wallet_id: i64, pluggy_account: &str) -> (StatusCode, Option<Value>) {
         self.send(
             Method::POST,
@@ -262,6 +280,7 @@ fn sample_accounts() -> Vec<PluggyAccount> {
             subtype: Some("CHECKING_ACCOUNT".to_string()),
             name: "Conta Mercado Pago".to_string(),
             currency_code: Some("BRL".to_string()),
+            balance: None,
         },
         PluggyAccount {
             id: CARD_ACCOUNT.to_string(),
@@ -269,6 +288,7 @@ fn sample_accounts() -> Vec<PluggyAccount> {
             subtype: Some("CREDIT_CARD".to_string()),
             name: "MP Card".to_string(),
             currency_code: Some("BRL".to_string()),
+            balance: None,
         },
     ]
 }

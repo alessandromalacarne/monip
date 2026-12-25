@@ -21,6 +21,9 @@ use mapping::{
 use rules::{ImportTarget, import_target, target_name};
 
 const SOURCE: &str = "pluggy";
+const OPENING_SOURCE: &str = "pluggy-opening";
+const OPENING_EQUITY_NAME: &str = "Opening balance";
+const OPENING_DESCRIPTION: &str = "Pluggy opening balance";
 const DEFAULT_WINDOW_DAYS: i64 = 90;
 
 #[derive(Debug, thiserror::Error)]
@@ -57,6 +60,26 @@ pub struct SyncReport {
     /// of this list (`unsupported_*` reasons all roll up into
     /// `skipped_unsupported`).
     pub skipped: Vec<SkippedTransaction>,
+    /// Pluggy's reported account balance at sync start, in cents.
+    /// `None` when the provider did not report a usable balance.
+    pub pluggy_balance_cents: Option<i64>,
+    /// The wallet's Monip balance (sum of its legs) after this import.
+    pub wallet_balance_cents: i64,
+    /// `pluggy_balance_cents - wallet_balance_cents`: the opening
+    /// balance the imported history implies. Reported for the user to
+    /// confirm via `post_opening_balance`; sync never posts it, and a
+    /// non-zero value after posting signals drift (missing or skipped
+    /// transactions), not a number to plug automatically.
+    pub implied_opening_cents: Option<i64>,
+}
+
+/// Outcome of a confirmed opening-balance posting.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OpeningBalanceReport {
+    /// True when the opening was already posted earlier (idempotent
+    /// replay of the same confirmation).
+    pub already_posted: bool,
+    pub transaction: Transaction,
 }
 
 /// Why a Pluggy transaction was not imported.
@@ -134,6 +157,16 @@ pub trait ImportSession: Send {
         source: &str,
         external_id: &str,
         new: NewTransaction,
+    ) -> Result<Option<Transaction>, StoreError>;
+    async fn account_balance(&mut self, account_id: i64) -> Result<i64, StoreError>;
+    async fn earliest_transaction_date(
+        &mut self,
+        account_id: i64,
+    ) -> Result<Option<String>, StoreError>;
+    async fn get_imported_transaction(
+        &mut self,
+        source: &str,
+        external_id: &str,
     ) -> Result<Option<Transaction>, StoreError>;
     async fn commit(self: Box<Self>) -> Result<(), StoreError>;
 }
@@ -214,8 +247,13 @@ impl PluggySync {
         date_from: &str,
         date_to: &str,
     ) -> Result<SyncReport, SyncError> {
-        self.pluggy_bank_account(credentials, pluggy_account_id)
+        let pluggy_account = self
+            .pluggy_bank_account(credentials, pluggy_account_id)
             .await?;
+        // Fetched before the transactions on purpose: the report's
+        // implied opening compares this balance with the wallet after
+        // import, and the UI states the balance is as of sync start.
+        let pluggy_balance_cents = pluggy_account.balance.and_then(amount_to_cents);
 
         let fetched = self
             .client
@@ -244,8 +282,98 @@ impl PluggySync {
             )
             .await?;
         }
+        report.pluggy_balance_cents = pluggy_balance_cents;
+        report.wallet_balance_cents = session.account_balance(wallet_account_id).await?;
+        report.implied_opening_cents = pluggy_balance_cents
+            .and_then(|balance| balance.checked_sub(report.wallet_balance_cents));
         session.commit().await?;
         Ok(report)
+    }
+
+    /// Posts the opening balance the user confirmed from a sync report:
+    /// `amount_cents` onto the wallet, the opposite onto an equity
+    /// account, dated the day before the wallet's earliest transaction
+    /// (so every imported row stays after the opening).
+    ///
+    /// Deliberately separate from `sync`: the amount is the number the
+    /// user saw and confirmed, re-deriving it here would let later
+    /// Pluggy state silently change what gets posted. The deterministic
+    /// (`pluggy-opening`, `pluggy-opening-<account>-<wallet>`) identity
+    /// makes a replay return the original posting instead of doubling
+    /// it, and a different amount on replay is refused.
+    pub async fn post_opening_balance(
+        &self,
+        wallet_account_id: i64,
+        pluggy_account_id: &str,
+        amount_cents: i64,
+    ) -> Result<OpeningBalanceReport, SyncError> {
+        if amount_cents == 0 {
+            return Err(SyncError::Invalid(
+                "opening balance amount must not be zero".to_string(),
+            ));
+        }
+        if pluggy_account_id.trim().is_empty() {
+            return Err(SyncError::Invalid(
+                "pluggy_account_id must not be empty".to_string(),
+            ));
+        }
+        let external_id = format!("pluggy-opening-{pluggy_account_id}-{wallet_account_id}");
+
+        let mut session = self.store.begin_import().await?;
+        self.wallet_account(&mut *session, wallet_account_id)
+            .await?;
+
+        if let Some(existing) = session
+            .get_imported_transaction(OPENING_SOURCE, &external_id)
+            .await?
+        {
+            let posted = existing
+                .legs
+                .iter()
+                .find(|leg| leg.account_id == wallet_account_id)
+                .map(|leg| leg.amount_cents);
+            if posted != Some(amount_cents) {
+                return Err(SyncError::Invalid(format!(
+                    "opening balance already posted with a different amount; \
+                     delete that transaction before posting a corrected one"
+                )));
+            }
+            return Ok(OpeningBalanceReport {
+                already_posted: true,
+                transaction: existing,
+            });
+        }
+
+        let equity_account_id = opening_equity_account_id(&mut *session).await?;
+        let date = opening_date(&mut *session, wallet_account_id).await?;
+        let new = NewTransaction {
+            date,
+            description: OPENING_DESCRIPTION.to_string(),
+            category_id: None,
+            legs: vec![
+                NewLeg {
+                    account_id: wallet_account_id,
+                    amount_cents,
+                },
+                NewLeg {
+                    account_id: equity_account_id,
+                    amount_cents: checked_neg(amount_cents)?,
+                },
+            ],
+        };
+        let transaction = session
+            .create_imported_transaction(OPENING_SOURCE, &external_id, new)
+            .await?
+            .ok_or_else(|| {
+                SyncError::Invalid(
+                    "opening balance was posted concurrently; re-run the sync".to_string(),
+                )
+            })?;
+        session.commit().await?;
+        Ok(OpeningBalanceReport {
+            already_posted: false,
+            transaction,
+        })
     }
 
     async fn wallet_account(
@@ -337,6 +465,53 @@ impl PluggySync {
         }
         Ok(())
     }
+}
+
+fn checked_neg(amount_cents: i64) -> Result<i64, SyncError> {
+    amount_cents
+        .checked_neg()
+        .ok_or_else(|| SyncError::Invalid("opening balance amount overflows".to_string()))
+}
+
+/// The equity account every confirmed opening posts against, created on
+/// first use. A non-equity account already carrying the name blocks the
+/// posting instead of being silently reused.
+async fn opening_equity_account_id(session: &mut dyn ImportSession) -> Result<i64, SyncError> {
+    if let Some(existing) = session
+        .list_accounts()
+        .await?
+        .into_iter()
+        .find(|account| account.name == OPENING_EQUITY_NAME)
+    {
+        return match existing.kind {
+            AccountKind::Equity => Ok(existing.id),
+            kind => Err(SyncError::Invalid(format!(
+                "account '{OPENING_EQUITY_NAME}' already exists as a {} account",
+                kind.as_str()
+            ))),
+        };
+    }
+    Ok(session
+        .create_account(OPENING_EQUITY_NAME, AccountKind::Equity, None)
+        .await?
+        .id)
+}
+
+/// Day before the wallet's earliest transaction, so the opening sits
+/// before every imported row; today when the wallet has no rows yet.
+async fn opening_date(
+    session: &mut dyn ImportSession,
+    wallet_account_id: i64,
+) -> Result<String, SyncError> {
+    let Some(earliest) = session.earliest_transaction_date(wallet_account_id).await? else {
+        return Ok(mapping::today_in_brazil());
+    };
+    let parsed = chrono::NaiveDate::parse_from_str(&earliest, "%Y-%m-%d").map_err(|_| {
+        SyncError::Invalid(format!("stored transaction date '{earliest}' is invalid"))
+    })?;
+    Ok((parsed - chrono::Duration::days(1))
+        .format("%Y-%m-%d")
+        .to_string())
 }
 
 /// Classifies one fetched transaction and returns its importable values.

@@ -149,6 +149,7 @@ async fn sync_rejects_non_brl_pluggy_account() {
         subtype: Some("CHECKING_ACCOUNT".to_string()),
         name: "USD Account".to_string(),
         currency_code: Some("USD".to_string()),
+        balance: None,
     });
     let api = Api::new(Some(fake)).await;
     let wallet_id = api.wallet().await;
@@ -166,6 +167,7 @@ async fn sync_rejects_pluggy_account_without_currency() {
         subtype: Some("CHECKING_ACCOUNT".to_string()),
         name: "Sem Moeda".to_string(),
         currency_code: None,
+        balance: None,
     });
     let api = Api::new(Some(fake)).await;
     let wallet_id = api.wallet().await;
