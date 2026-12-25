@@ -391,6 +391,15 @@
 {/if}
 
 <style>
+  .page-head {
+    margin-top: 22px;
+    margin-bottom: 22px;
+  }
+
+  .page-head h1 {
+    margin-top: 0;
+  }
+
   form.card h2 {
     margin-top: 0;
   }
