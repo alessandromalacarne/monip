@@ -3,7 +3,9 @@
 mod common;
 
 use axum::http::{Method, StatusCode};
-use common::pluggy::{Api, CARD_ACCOUNT, MP_ACCOUNT, credentials_json, fake_pluggy, tx};
+use common::pluggy::{
+    Api, CARD_ACCOUNT, FakePluggy, MP_ACCOUNT, credentials_json, fake_pluggy, tx,
+};
 use monip::account::AccountStore;
 use monip::pluggy::Merchant;
 use monip::sqlite::SqliteStore;
@@ -163,6 +165,124 @@ async fn sync_creates_external_accounts_and_balanced_legs() {
         .find(|l| l["account_id"] == joao["id"])
         .unwrap();
     assert_eq!(external_leg["amount_cents"], -10000);
+}
+
+fn mercado_pago_fake() -> FakePluggy {
+    let rows: &[(&str, &str, f64, &str)] = &[
+        (
+            "mp-reservado",
+            "mp-prov-reservado",
+            -100.00,
+            "Dinheiro reservado Cofrinho de exemplo",
+        ),
+        (
+            "mp-retirado",
+            "mp-prov-retirado",
+            30.00,
+            "Dinheiro retirado Cofrinho de exemplo",
+        ),
+        (
+            "mp-pix-enviado",
+            "mp-prov-pix-enviado",
+            -25.90,
+            "Pix enviado Ana Souza",
+        ),
+        (
+            "mp-pagamento",
+            "mp-prov-pagamento",
+            -6.00,
+            "Pagamento Padaria Exemplo",
+        ),
+        ("mp-rendimentos", "mp-prov-rend", 0.01, "Rendimentos"),
+        ("mp-deposito", "mp-prov-dep", 90.00, "Depósito de dinheiro"),
+        ("mp-bitcoin", "mp-prov-btc", -200.00, "Compra de Bitcoin"),
+        ("mp-desconhecido", "mp-prov-desc", -5.00, "Sem contraparte"),
+    ];
+    let mut fake = fake_pluggy();
+    fake.transactions = rows
+        .iter()
+        .map(|(id, provider_id, amount, description)| {
+            tx(id, Some(provider_id), *amount, description, None)
+        })
+        .collect();
+    fake
+}
+
+async fn sync_mercado_pago_rows() -> (Api, i64, serde_json::Value) {
+    let api = Api::new(Some(mercado_pago_fake())).await;
+    let wallet_id = api.wallet().await;
+    let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    (api, wallet_id, body.unwrap())
+}
+
+/// Mercado Pago rows carry no structured counterparty: the name only
+/// exists inside `description`. Cofrinho moves must land on a savings
+/// account linked to the synced wallet; pix/pagamento rows on external
+/// accounts; unmatched descriptions stay skipped and reported.
+#[tokio::test]
+async fn sync_imports_mercado_pago_description_rows() {
+    let (api, wallet_id, body) = sync_mercado_pago_rows().await;
+    assert_eq!(body["created"], 7, "{body:?}");
+    assert_eq!(body["skipped_no_counterparty"], 1, "{body:?}");
+    assert_eq!(body["skipped_unsupported"], 0, "{body:?}");
+
+    let (status, accounts) = api.send(Method::GET, "/api/accounts", None).await;
+    assert_eq!(status, StatusCode::OK);
+    let accounts = accounts.unwrap();
+    let find = |name: &str| {
+        accounts
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap_or_else(|| panic!("account {name} missing in {accounts}"))
+            .clone()
+    };
+    let cofrinho = find("Cofrinho de exemplo");
+    assert_eq!(cofrinho["kind"], "savings");
+    assert_eq!(cofrinho["parent_account_id"], wallet_id);
+    for name in [
+        "Ana Souza",
+        "Padaria Exemplo",
+        "Rendimentos",
+        "Depósito de dinheiro",
+        "Bitcoin",
+    ] {
+        let account = find(name);
+        assert_eq!(account["kind"], "external", "{account}");
+        assert_eq!(account["parent_account_id"], serde_json::Value::Null);
+    }
+}
+
+/// The reservation drops the wallet balance and the withdrawal
+/// restores it; the savings bucket holds the difference. Net worth
+/// (wallet + savings) only moves for real external flows.
+#[tokio::test]
+async fn sync_mercado_pago_cofrinho_moves_keep_net_worth() {
+    let (api, _, _) = sync_mercado_pago_rows().await;
+    let (status, dashboard) = api.send(Method::GET, "/api/dashboard", None).await;
+    assert_eq!(status, StatusCode::OK, "{dashboard:?}");
+    let dashboard = dashboard.unwrap();
+    let balance_of = |name: &str| {
+        dashboard["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|a| a["name"] == name)
+            .unwrap_or_else(|| panic!("{name} missing in {dashboard}"))["balance_cents"]
+            .as_i64()
+            .unwrap()
+    };
+    assert_eq!(
+        balance_of("Mercado Pago"),
+        -10000 + 3000 - 2590 - 600 + 1 + 9000 - 20000
+    );
+    assert_eq!(balance_of("Cofrinho de exemplo"), 10000 - 3000);
+    assert_eq!(
+        dashboard["net_worth_cents"].as_i64().unwrap(),
+        -2590 - 600 + 1 + 9000 - 20000
+    );
 }
 
 #[tokio::test]
