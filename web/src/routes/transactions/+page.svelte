@@ -20,6 +20,8 @@
   let creating = $state(false);
   let editingId = $state<number | null>(null);
   let confirmDeleteId = $state<number | null>(null);
+  let query = $state('');
+  let chip = $state<'all' | 'month' | 'wallets' | 'external'>('all');
 
   const editing = $derived(
     transactions.find((t) => t.id === editingId) ?? null,
@@ -29,6 +31,9 @@
   );
   const categoryName = $derived(
     new Map(categories.map((category) => [category.id, category.name])),
+  );
+  const accountKind = $derived(
+    new Map(accounts.map((account) => [account.id, account.kind])),
   );
 
   async function handleUnauthorized(err: unknown): Promise<boolean> {
@@ -70,8 +75,69 @@
       amount: -from.amount_cents,
       fromName: accountName.get(from.account_id) ?? `#${from.account_id}`,
       toName: accountName.get(to.account_id) ?? `#${to.account_id}`,
+      fromKind: accountKind.get(from.account_id) ?? '',
+      toKind: accountKind.get(to.account_id) ?? '',
     };
   }
+
+  const monthNames = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  const latestMonthKey = $derived(
+    transactions.length > 0
+      ? [...transactions]
+          .sort((a, b) => b.date.localeCompare(a.date))[0]
+          .date.slice(0, 7)
+      : '',
+  );
+  const monthLabel = $derived(
+    latestMonthKey
+      ? `${monthNames[Number(latestMonthKey.slice(5, 7)) - 1]} ${latestMonthKey.slice(0, 4)}`
+      : '',
+  );
+  const visibleTransactions = $derived(
+    transactions.filter((transaction) => {
+      const transfer = transferOf(transaction);
+      if (chip === 'month' && !transaction.date.startsWith(latestMonthKey))
+        return false;
+      if (
+        chip === 'wallets' &&
+        transfer?.fromKind !== 'wallet' &&
+        transfer?.toKind !== 'wallet'
+      )
+        return false;
+      if (
+        chip === 'external' &&
+        transfer?.fromKind !== 'external' &&
+        transfer?.toKind !== 'external'
+      )
+        return false;
+      const q = query.trim().toLowerCase();
+      if (!q) return true;
+      const haystack = [
+        transaction.description,
+        transfer?.fromName ?? '',
+        transfer?.toName ?? '',
+        transaction.category_id !== null
+          ? (categoryName.get(transaction.category_id) ?? '')
+          : '',
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(q);
+    }),
+  );
 
   async function save(transaction: NewTransaction) {
     try {
@@ -108,7 +174,19 @@
   <title>Monip — transactions</title>
 </svelte:head>
 
-<h1>Transactions</h1>
+<div class="page-head">
+  <div>
+    <h1 style="margin-bottom:4px">Transactions</h1>
+    <p class="muted" style="margin:0">
+      Double-entry transfers — two balanced legs on different accounts.
+    </p>
+  </div>
+  {#if !loading && !error && accounts.length >= 2 && !creating && !editing}
+    <button class="btn-primary" type="button" onclick={() => (creating = true)}>
+      + New transfer
+    </button>
+  {/if}
+</div>
 
 {#if loading}
   <p>Loading…</p>
@@ -133,83 +211,154 @@
         }}
       />
     {/key}
-  {:else}
-    <p>
-      <button type="button" onclick={() => (creating = true)}>
-        New transfer
-      </button>
-    </p>
   {/if}
 
   {#if transactions.length === 0}
     <p class="muted">No transactions yet.</p>
   {:else}
-    {#each transactions as transaction (transaction.id)}
-      {@const transfer = transferOf(transaction)}
-      <section class="card">
-        <div class="transaction-head">
-          <span>
-            <strong>
-              {transfer
-                ? `${formatCents(transfer.amount)} · ${transfer.fromName} → ${transfer.toName}`
-                : transaction.description}
-            </strong>
-            <span class="muted">
-              {transaction.date} · {transaction.description}{transaction.category_id !==
-              null
-                ? ` · ${categoryName.get(transaction.category_id) ?? `#${transaction.category_id}`}`
-                : ''}
-            </span>
-          </span>
-          <span>
-            <button
-              type="button"
-              onclick={() => {
-                creating = false;
-                editingId = transaction.id;
-                confirmDeleteId = null;
-              }}
-            >
-              Edit
-            </button>
-            {#if confirmDeleteId === transaction.id}
-              <button
-                type="button"
-                class="danger"
-                onclick={() => remove(transaction.id)}
-              >
-                Confirm delete
-              </button>
-              <button type="button" onclick={() => (confirmDeleteId = null)}>
-                Cancel
-              </button>
-            {:else}
-              <button
-                type="button"
-                onclick={() => {
-                  editingId = null;
-                  creating = false;
-                  confirmDeleteId = transaction.id;
-                }}
-              >
-                Delete
-              </button>
-            {/if}
-          </span>
+    <div class="filters">
+      <button
+        type="button"
+        class="chip"
+        aria-pressed={chip === 'all'}
+        onclick={() => (chip = 'all')}
+      >
+        All ({transactions.length})
+      </button>
+      {#if monthLabel}
+        <button
+          type="button"
+          class="chip"
+          aria-pressed={chip === 'month'}
+          onclick={() => (chip = 'month')}
+        >
+          {monthLabel}
+        </button>
+      {/if}
+      <button
+        type="button"
+        class="chip"
+        aria-pressed={chip === 'wallets'}
+        onclick={() => (chip = 'wallets')}
+      >
+        Wallets
+      </button>
+      <button
+        type="button"
+        class="chip"
+        aria-pressed={chip === 'external'}
+        onclick={() => (chip = 'external')}
+      >
+        External
+      </button>
+      <label class="search-input">
+        <span class="visually-hidden">Search transactions</span>
+        <input
+          type="search"
+          bind:value={query}
+          placeholder="Search description or account…"
+          autocomplete="off"
+        />
+      </label>
+    </div>
+    {#if visibleTransactions.length === 0}
+      <p class="muted">No transactions match your filters.</p>
+    {:else}
+      <div class="card flush">
+        <div style="overflow-x:auto">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th><th>Route</th><th>Description</th><th>
+                  Category
+                </th><th class="num">Amount</th><th>Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each visibleTransactions as transaction (transaction.id)}
+                {@const transfer = transferOf(transaction)}
+                <tr>
+                  <td class="nowrap">{transaction.date}</td>
+                  <td>
+                    {transfer
+                      ? `${transfer.fromName} → ${transfer.toName}`
+                      : '—'}
+                  </td>
+                  <td>{transaction.description}</td>
+                  <td>
+                    {transaction.category_id !== null
+                      ? (categoryName.get(transaction.category_id) ??
+                        `#${transaction.category_id}`)
+                      : '—'}
+                  </td>
+                  <td
+                    class="num{transfer?.toKind === 'wallet' &&
+                    transfer?.fromKind !== 'wallet'
+                      ? ' pos'
+                      : ''}"
+                  >
+                    {transfer
+                      ? `${transfer.toKind === 'wallet' && transfer.fromKind !== 'wallet' ? '+' : ''}${formatCents(transfer.amount)}`
+                      : '—'}
+                  </td>
+                  <td>
+                    <div class="tx-actions">
+                      <button
+                        type="button"
+                        class="btn-sm"
+                        onclick={() => {
+                          creating = false;
+                          editingId = transaction.id;
+                          confirmDeleteId = null;
+                        }}
+                      >
+                        Edit
+                      </button>
+                      {#if confirmDeleteId === transaction.id}
+                        <button
+                          type="button"
+                          class="btn-sm danger"
+                          onclick={() => remove(transaction.id)}
+                        >
+                          Confirm delete
+                        </button>
+                        <button
+                          type="button"
+                          class="btn-sm"
+                          onclick={() => (confirmDeleteId = null)}
+                        >
+                          Cancel
+                        </button>
+                      {:else}
+                        <button
+                          type="button"
+                          class="btn-sm"
+                          onclick={() => {
+                            editingId = null;
+                            creating = false;
+                            confirmDeleteId = transaction.id;
+                          }}
+                        >
+                          Delete
+                        </button>
+                      {/if}
+                    </div>
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
         </div>
-      </section>
-    {/each}
+      </div>
+    {/if}
   {/if}
 {/if}
 
 <style>
-  .transaction-head {
+  .tx-actions {
     display: flex;
     flex-wrap: wrap;
-    gap: 12px;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 12px;
+    gap: 6px;
   }
 
   .danger {
