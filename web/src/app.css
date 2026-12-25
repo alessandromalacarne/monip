@@ -322,6 +322,11 @@ header .brand {
   color: #0f766e;
 }
 
+.b-savings {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
 .b-equity {
   background: #fef3c7;
   color: #92400e;
@@ -347,6 +352,11 @@ header .brand {
   .b-wallet {
     background: #0f2d2a;
     color: #5eead4;
+  }
+
+  .b-savings {
+    background: #0c2a3d;
+    color: #7dd3fc;
   }
 
   .b-equity {
