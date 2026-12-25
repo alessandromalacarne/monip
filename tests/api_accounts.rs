@@ -45,6 +45,57 @@ async fn account_create_trims_name_and_rejects_bad_kind_and_duplicate() {
 }
 
 #[tokio::test]
+async fn savings_account_requires_a_wallet_parent() {
+    let api = Api::new().await;
+    let wallet = api.account("Mercado Pago", "wallet").await;
+    let external = api.account("Padaria", "external").await;
+
+    let (status, body) = api
+        .post(
+            "/api/accounts",
+            json!({
+                "name": "Cofrinho de exemplo",
+                "kind": "savings",
+                "parent_account_id": wallet,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let body = body.unwrap();
+    assert_eq!(body["kind"], "savings");
+    assert_eq!(body["parent_account_id"], wallet);
+
+    // Savings without a parent, with a non-wallet parent, or with a
+    // missing parent are all validation errors.
+    for payload in [
+        json!({ "name": "No parent", "kind": "savings" }),
+        json!({ "name": "Null parent", "kind": "savings", "parent_account_id": null }),
+        json!({ "name": "External parent", "kind": "savings", "parent_account_id": external }),
+        json!({ "name": "Missing parent", "kind": "savings", "parent_account_id": 9999 }),
+    ] {
+        let (status, body) = api.post("/api/accounts", payload.clone()).await;
+        assert_eq!(
+            status,
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{payload} -> {body:?}"
+        );
+    }
+
+    // Non-savings accounts must not carry a parent.
+    let (status, body) = api
+        .post(
+            "/api/accounts",
+            json!({
+                "name": "Second wallet",
+                "kind": "wallet",
+                "parent_account_id": wallet,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body:?}");
+}
+
+#[tokio::test]
 async fn account_update_conflict_get_and_not_found() {
     let api = Api::new().await;
     let id = api.account("Checking", "wallet").await;
