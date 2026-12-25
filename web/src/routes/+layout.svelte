@@ -20,7 +20,10 @@
 </script>
 
 <header>
-  <a class="brand" href="/">Monip</a>
+  <a class="brand" href="/" aria-label="monip">
+    <span class="logo-badge" aria-hidden="true">m</span>
+    <span>monip</span>
+  </a>
   {#if !isLogin}
     <nav>
       <a href="/" aria-current={page.url.pathname === '/' ? 'page' : undefined}>
@@ -33,12 +36,6 @@
           : undefined}
       >
         Transactions
-      </a>
-      <a
-        href="/operation"
-        aria-current={page.url.pathname === '/operation' ? 'page' : undefined}
-      >
-        Operation
       </a>
       {#if data.pluggyEnabled}
         <a
@@ -60,8 +57,18 @@
       >
         Categories
       </a>
-      <button type="button" onclick={logout}>Log out</button>
     </nav>
+    <div class="nav-actions">
+      <a
+        class="nav-cta"
+        href="/operation"
+        aria-label="Operation"
+        aria-current={page.url.pathname === '/operation' ? 'page' : undefined}
+      >
+        <span aria-hidden="true">⚡</span> Operation
+      </a>
+      <button type="button" onclick={logout}>Log out</button>
+    </div>
   {/if}
 </header>
 

@@ -379,6 +379,24 @@ describe('pluggy +page credentials form', () => {
   });
 });
 
+describe('pluggy +page credential form layout', () => {
+  it('renders the credential error inside the form card', async () => {
+    window.localStorage.removeItem('monip:pluggy-credentials');
+    listPluggyAccounts.mockRejectedValue(
+      new ApiError(422, 'pluggy rejected the credentials'),
+    );
+    render(Page);
+    await screen.findByLabelText(/Client secret/);
+    await fillCredentialForm('cid', 'wrong', 'item-1');
+    const save = screen.getByRole('button', { name: 'Save credentials' });
+    await fireEvent.click(save);
+
+    const alert = await screen.findByRole('alert');
+    expect(save.closest('form')?.contains(alert)).toBe(true);
+    expect(save.classList.contains('btn-primary')).toBe(true);
+  });
+});
+
 describe('pluggy +page sync errors', () => {
   it('shows the sync error and keeps the form when syncing fails', async () => {
     const submit = await pickBankAndWallet('1');

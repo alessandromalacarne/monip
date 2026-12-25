@@ -172,11 +172,12 @@
     display: flex;
     flex-direction: column;
     align-items: stretch;
-    gap: 12px;
+    gap: 14px;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 16px 20px;
+    border-radius: var(--radius-card);
+    padding: 22px 26px;
+    box-shadow: var(--shadow-card);
   }
 
   .sentence,

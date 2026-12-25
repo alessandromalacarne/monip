@@ -174,7 +174,19 @@
   <title>Monip — pluggy</title>
 </svelte:head>
 
-<h1>Pluggy</h1>
+<div class="page-head">
+  <div>
+    <h1 style="margin-bottom:4px">Pluggy Bank Sync</h1>
+    <p class="muted" style="margin:0">
+      Credentials stay strictly in this browser. Only BANK accounts in BRL sync.
+    </p>
+  </div>
+  {#if credentials}
+    <button type="button" class="btn-sm" onclick={changeCredentials}>
+      Change credentials
+    </button>
+  {/if}
+</div>
 
 {#if loading}
   <p>Loading…</p>
@@ -184,7 +196,7 @@
     <code>pluggy</code> feature.
   </p>
 {:else if !credentials}
-  <form onsubmit={submitCredentials}>
+  <form class="card stack-form" onsubmit={submitCredentials}>
     <h2>Pluggy credentials</h2>
     <p class="muted">
       Your Pluggy credentials stay in this browser and are sent with each
@@ -206,153 +218,265 @@
       Item ID
       <input bind:value={credentialItemId} autocomplete="off" />
     </label>
-    <button type="submit">Save credentials</button>
+    <button type="submit" class="btn-primary">Save credentials</button>
+    {#if credentialError}
+      <p class="error" role="alert" style="margin:0">{credentialError}</p>
+    {/if}
   </form>
-  {#if credentialError}
-    <p class="error" role="alert">{credentialError}</p>
-  {/if}
 {:else if error}
   <p class="error" role="alert">{error}</p>
-  <p class="muted">
-    <button type="button" onclick={changeCredentials}>
-      Change credentials
-    </button>
-  </p>
 {:else}
-  <p class="muted">
-    Using saved Pluggy credentials.
-    <button type="button" onclick={changeCredentials}>
-      Change credentials
-    </button>
-  </p>
-  <form onsubmit={submit}>
-    <h2>Sync bank transactions</h2>
-    <label>
-      Pluggy account
-      <select bind:value={pluggyAccountId}>
-        <option value="">Choose a Pluggy account…</option>
-        {#each pluggyAccounts as account (account.id)}
-          <option value={account.id}>
-            {account.name} ({account.type}{account.subtype
-              ? ` · ${account.subtype}`
-              : ''} ·
-            {account.currencyCode ?? '?'})
-          </option>
-        {/each}
-      </select>
-    </label>
-    {#if selectedPluggyAccount && !canSync}
-      <p class="muted">
-        Only BANK accounts in BRL can be synced; other accounts are listed but
-        not imported.
-      </p>
-    {/if}
-    <label>
-      Monip wallet
-      <select bind:value={walletAccountId}>
-        <option value="">Choose a wallet…</option>
-        {#each wallets as account (account.id)}
-          <option value={String(account.id)}>{account.name}</option>
-        {/each}
-      </select>
-    </label>
-    {#if wallets.length === 0}
-      <p class="muted">
-        No wallet accounts yet. Add one on the <a href="/accounts">
-          Accounts page
-        </a> first.
-      </p>
-    {/if}
-    <label>
-      From (optional)
-      <input type="date" bind:value={dateFrom} />
-    </label>
-    <label>
-      To (optional)
-      <input type="date" bind:value={dateTo} />
-    </label>
-    <p class="muted">Leave the dates blank to sync the last 90 days.</p>
-    <button type="submit" disabled={!canSync || syncing}>
-      {syncing ? 'Syncing…' : 'Sync transactions'}
-    </button>
-  </form>
-
-  {#if actionError}
-    <p class="error" role="alert">{actionError}</p>
-  {/if}
-
-  {#if pluggyAccounts.length === 0}
-    <p class="muted">No Pluggy accounts found for the configured connection.</p>
-  {/if}
-
-  {#if report}
-    <h2>Sync report</h2>
-    <table>
-      <tbody>
-        <tr><th>Created</th><td>{report.created}</td></tr>
-        <tr><th>Duplicates</th><td>{report.duplicates}</td></tr>
-        <tr><th>Skipped (pending)</th><td>{report.skipped_pending}</td></tr>
-        <tr>
-          <th>Skipped (no counterparty)</th><td>
-            {report.skipped_no_counterparty}
-          </td>
-        </tr>
-        <tr>
-          <th>Skipped (unsupported)</th><td>{report.skipped_unsupported}</td>
-        </tr>
-        <tr>
-          <th>Skipped (name collision)</th><td>
-            {report.skipped_name_collision}
-          </td>
-        </tr>
-      </tbody>
-    </table>
-    {#if report.name_collisions.length > 0}
-      <h3>Name collisions</h3>
-      <p class="muted">
-        These counterparties already exist as a non-external account, so their
-        transactions were skipped. Rename one of them on the <a
-          href="/accounts"
-        >
-          Accounts page
-        </a> and sync again.
-      </p>
-      <ul>
-        {#each report.name_collisions as collision (collision.account_id)}
-          <li>
-            {collision.name} — {collision.kind} account #{collision.account_id}
-          </li>
-        {/each}
-      </ul>
-    {/if}
-    {#if report.skipped.length > 0}
-      <h3>Skipped transactions</h3>
-      <table>
-        <thead>
-          <tr>
-            <th>Date</th>
-            <th>Description</th>
-            <th>Counterparty</th>
-            <th>Amount</th>
-            <th>Reason</th>
-          </tr>
-        </thead>
-        <tbody>
-          {#each report.skipped as entry (entry.pluggy_id)}
-            <tr>
-              <td>{entry.date.slice(0, 10)}</td>
-              <td>{entry.description}</td>
-              <td>{entry.counterparty ?? '—'}</td>
-              <td>
-                {entry.amount_cents === null
-                  ? '—'
-                  : formatCents(entry.amount_cents)}
-              </td>
-              <td>{skippedReasonLabels[entry.reason]}</td>
-            </tr>
+  <div class="pluggy-grid">
+    <form class="card sync-form" onsubmit={submit}>
+      <h2>Sync parameters</h2>
+      <label>
+        Pluggy account
+        <select bind:value={pluggyAccountId}>
+          <option value="">Choose a Pluggy account…</option>
+          {#each pluggyAccounts as account (account.id)}
+            <option value={account.id}>
+              {account.name} ({account.type}{account.subtype
+                ? ` · ${account.subtype}`
+                : ''} ·
+              {account.currencyCode ?? '?'})
+            </option>
           {/each}
-        </tbody>
-      </table>
-    {/if}
-  {/if}
+        </select>
+      </label>
+      {#if selectedPluggyAccount && !canSync}
+        <p class="muted">
+          Only BANK accounts in BRL can be synced; other accounts are listed but
+          not imported.
+        </p>
+      {/if}
+      <label>
+        Monip wallet
+        <select bind:value={walletAccountId}>
+          <option value="">Choose a wallet…</option>
+          {#each wallets as account (account.id)}
+            <option value={String(account.id)}>{account.name}</option>
+          {/each}
+        </select>
+      </label>
+      {#if wallets.length === 0}
+        <p class="muted">
+          No wallet accounts yet. Add one on the <a href="/accounts">
+            Accounts page
+          </a> first.
+        </p>
+      {/if}
+      <div class="date-row">
+        <label>
+          From (optional)
+          <input type="date" bind:value={dateFrom} />
+        </label>
+        <label>
+          To (optional)
+          <input type="date" bind:value={dateTo} />
+        </label>
+      </div>
+      <p class="muted">Leave the dates blank to sync the last 90 days.</p>
+      <button class="btn-primary" type="submit" disabled={!canSync || syncing}>
+        {syncing ? 'Syncing…' : 'Sync transactions'}
+      </button>
+    </form>
+
+    <div class="pluggy-side">
+      {#if actionError}
+        <p class="error" role="alert" style="margin:0">{actionError}</p>
+      {/if}
+
+      {#if pluggyAccounts.length === 0}
+        <p class="muted" style="margin:0">
+          No Pluggy accounts found for the configured connection.
+        </p>
+      {/if}
+
+      {#if !report}
+        <div class="card" style="margin:0">
+          <p class="muted" style="margin:0">
+            Run a sync to see created, duplicates and skipped transactions here.
+          </p>
+        </div>
+      {/if}
+
+      {#if report}
+        <h2>Sync report</h2>
+        <div class="flow-stats">
+          <div class="flow-stat">
+            <div class="stat-label">Created</div>
+            <div class="flow-value pos">{report.created}</div>
+          </div>
+          <div class="flow-stat">
+            <div class="stat-label">Duplicates</div>
+            <div class="flow-value">{report.duplicates}</div>
+          </div>
+          <div class="flow-stat stat-skipped">
+            <div class="stat-label">Skipped (pending)</div>
+            <div class="flow-value">{report.skipped_pending}</div>
+          </div>
+          <div class="flow-stat">
+            <div class="stat-label">Skipped (no counterparty)</div>
+            <div class="flow-value">{report.skipped_no_counterparty}</div>
+          </div>
+          <div class="flow-stat">
+            <div class="stat-label">Skipped (unsupported)</div>
+            <div class="flow-value">{report.skipped_unsupported}</div>
+          </div>
+          <div class="flow-stat">
+            <div class="stat-label">Skipped (name collision)</div>
+            <div class="flow-value">{report.skipped_name_collision}</div>
+          </div>
+        </div>
+        {#if report.name_collisions.length > 0}
+          <div class="warning-card" style="margin-top:20px">
+            <h3 style="margin-top:0">Name collisions</h3>
+            <p class="muted">
+              These counterparties already exist as a non-external account, so
+              their transactions were skipped. Rename one of them on the <a
+                href="/accounts"
+              >
+                Accounts page
+              </a> and sync again.
+            </p>
+            <ul>
+              {#each report.name_collisions as collision (collision.account_id)}
+                <li>
+                  {collision.name} — {collision.kind} account #{collision.account_id}
+                </li>
+              {/each}
+            </ul>
+          </div>
+        {/if}
+        {#if report.skipped.length > 0}
+          <h3>Skipped transactions</h3>
+          <div class="card flush">
+            <table>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Description</th>
+                  <th>Counterparty</th>
+                  <th>Amount</th>
+                  <th>Reason</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each report.skipped as entry (entry.pluggy_id)}
+                  <tr>
+                    <td>{entry.date.slice(0, 10)}</td>
+                    <td>{entry.description}</td>
+                    <td>{entry.counterparty ?? '—'}</td>
+                    <td>
+                      {entry.amount_cents === null
+                        ? '—'
+                        : formatCents(entry.amount_cents)}
+                    </td>
+                    <td>
+                      {#if entry.reason === 'pending'}
+                        <span class="badge b-danger">Pending</span>
+                      {:else}
+                        {skippedReasonLabels[entry.reason]}
+                      {/if}
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {/if}
+      {/if}
+    </div>
+  </div>
 {/if}
+
+<style>
+  form.card h2 {
+    margin-top: 0;
+  }
+
+  .stack-form {
+    flex-direction: column;
+    align-items: stretch;
+    box-sizing: border-box;
+    max-width: 480px;
+  }
+
+  .stack-form h2,
+  .stack-form p {
+    margin: 0;
+  }
+
+  .pluggy-grid {
+    display: grid;
+    align-items: start;
+    gap: 20px;
+  }
+
+  @media (min-width: 1024px) {
+    .pluggy-grid {
+      grid-template-columns: 360px 1fr;
+    }
+  }
+
+  .sync-form {
+    flex-direction: column;
+    align-items: stretch;
+    margin-top: 0;
+  }
+
+  .sync-form > label {
+    flex: none;
+  }
+
+  .date-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .pluggy-side {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  .pluggy-side .flow-stats {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    margin: 0;
+  }
+
+  .pluggy-side .flow-value {
+    font-size: 1.75rem;
+  }
+
+  .stat-skipped {
+    border-color: #fecaca;
+    background: #fef2f2;
+  }
+
+  .stat-skipped .stat-label {
+    color: #991b1b;
+  }
+
+  .stat-skipped .flow-value {
+    color: #dc2626;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .stat-skipped {
+      border-color: #5b2126;
+      background: #2a1215;
+    }
+
+    .stat-skipped .stat-label {
+      color: #ff8a80;
+    }
+
+    .stat-skipped .flow-value {
+      color: #ff8a80;
+    }
+  }
+</style>
