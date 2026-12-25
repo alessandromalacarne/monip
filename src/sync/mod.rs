@@ -9,13 +9,14 @@ use crate::transaction::{NewLeg, NewTransaction, TransactionStore};
 
 mod http;
 mod mapping;
+mod rules;
 
 pub use http::router;
 
 use mapping::{
-    amount_to_cents, clean_text, counterparty_name, description_for, external_id, pluggy_date,
-    supported_amount_cents,
+    amount_to_cents, clean_text, description_for, external_id, pluggy_date, supported_amount_cents,
 };
+use rules::{ImportTarget, import_target, target_name};
 
 const SOURCE: &str = "pluggy";
 const DEFAULT_WINDOW_DAYS: i64 = 90;
@@ -66,6 +67,7 @@ pub enum SkippedReason {
     InvalidDate,
     NoCounterparty,
     NameCollision,
+    SignMismatch,
 }
 
 /// One Pluggy transaction that sync did not import.
@@ -87,9 +89,11 @@ pub struct SkippedTransaction {
     pub counterparty: Option<String>,
 }
 
-/// A counterparty name that is already used by a non-external account.
-/// Such rows are skipped (and counted in `skipped_name_collision`) so
-/// the sync can report exactly which existing account blocked them.
+/// A target name that is already used by an account that is not the
+/// import target (a non-external account for external targets, or a
+/// savings bucket of another wallet). Such rows are skipped (and
+/// counted in `skipped_name_collision`) so the sync can report
+/// exactly which existing account blocked them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NameCollision {
     pub name: String,
@@ -232,12 +236,25 @@ impl PluggySync {
             record_skip(report, tx, SkippedReason::InvalidDate);
             return Ok(());
         };
-        let Some(counterparty) = counterparty_name(tx) else {
-            record_skip(report, tx, SkippedReason::NoCounterparty);
-            return Ok(());
+        let target = match import_target(tx) {
+            Ok(Some(target)) => target,
+            Ok(None) => {
+                record_skip(report, tx, SkippedReason::NoCounterparty);
+                return Ok(());
+            }
+            Err(()) => {
+                record_skip(report, tx, SkippedReason::SignMismatch);
+                return Ok(());
+            }
         };
-
-        let external_account_id = match self.find_or_create_external(&counterparty).await? {
+        let target_name = target.name().to_string();
+        let target_account_id = match &target {
+            ImportTarget::External(name) => self.find_or_create_external(name).await?,
+            ImportTarget::Savings(name) => {
+                self.find_or_create_savings(name, wallet_account_id).await?
+            }
+        };
+        let target_account_id = match target_account_id {
             ExternalLookup::External(id) => id,
             ExternalLookup::Collision(collision) => {
                 record_skip(report, tx, SkippedReason::NameCollision);
@@ -247,11 +264,11 @@ impl PluggySync {
         };
         let new = new_imported_transaction(
             wallet_account_id,
-            external_account_id,
+            target_account_id,
             date,
             amount_cents,
             tx,
-            &counterparty,
+            &target_name,
         );
         match self
             .transactions
@@ -270,7 +287,7 @@ impl PluggySync {
         }
         match self
             .accounts
-            .create_account(name, AccountKind::External)
+            .create_account(name, AccountKind::External, None)
             .await
         {
             Ok(account) => Ok(ExternalLookup::External(account.id)),
@@ -278,6 +295,33 @@ impl PluggySync {
             // reuse it if it is external, otherwise report the collision.
             Err(StoreError::Conflict(_)) => match self.find_by_name(name).await? {
                 Some(account) => Ok(lookup_for(account)),
+                None => {
+                    Err(StoreError::Conflict(format!("account name {name} already exists")).into())
+                }
+            },
+            Err(err) => Err(err.into()),
+        }
+    }
+
+    /// Finds or creates the savings bucket `name` inside the synced
+    /// wallet. A same-named account that is not exactly that bucket
+    /// (wrong kind, or a bucket of another wallet) is a collision.
+    async fn find_or_create_savings(
+        &self,
+        name: &str,
+        wallet_account_id: i64,
+    ) -> Result<ExternalLookup, SyncError> {
+        if let Some(account) = self.find_by_name(name).await? {
+            return Ok(savings_lookup_for(account, wallet_account_id));
+        }
+        match self
+            .accounts
+            .create_account(name, AccountKind::Savings, Some(wallet_account_id))
+            .await
+        {
+            Ok(account) => Ok(ExternalLookup::External(account.id)),
+            Err(StoreError::Conflict(_)) => match self.find_by_name(name).await? {
+                Some(account) => Ok(savings_lookup_for(account, wallet_account_id)),
                 None => {
                     Err(StoreError::Conflict(format!("account name {name} already exists")).into())
                 }
@@ -299,7 +343,8 @@ fn record_skip(report: &mut SyncReport, tx: &PluggyTransaction, reason: SkippedR
         SkippedReason::Pending => report.skipped_pending += 1,
         SkippedReason::UnknownStatus
         | SkippedReason::UnsupportedAmount
-        | SkippedReason::InvalidDate => report.skipped_unsupported += 1,
+        | SkippedReason::InvalidDate
+        | SkippedReason::SignMismatch => report.skipped_unsupported += 1,
         SkippedReason::NoCounterparty => report.skipped_no_counterparty += 1,
         SkippedReason::NameCollision => report.skipped_name_collision += 1,
     }
@@ -312,7 +357,7 @@ fn record_skip(report: &mut SyncReport, tx: &PluggyTransaction, reason: SkippedR
         currency_code: tx.currency_code.clone(),
         status: tx.status.clone(),
         reason,
-        counterparty: counterparty_name(tx),
+        counterparty: target_name(tx),
     });
 }
 
@@ -348,6 +393,19 @@ fn new_imported_transaction(
                 amount_cents: -amount_cents,
             },
         ],
+    }
+}
+
+fn savings_lookup_for(account: Account, wallet_account_id: i64) -> ExternalLookup {
+    if account.kind == AccountKind::Savings && account.parent_account_id == Some(wallet_account_id)
+    {
+        ExternalLookup::External(account.id)
+    } else {
+        ExternalLookup::Collision(NameCollision {
+            name: account.name.clone(),
+            account_id: account.id,
+            kind: account.kind.as_str().to_string(),
+        })
     }
 }
 
