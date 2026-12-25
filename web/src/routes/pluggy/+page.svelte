@@ -218,11 +218,11 @@
       Item ID
       <input bind:value={credentialItemId} autocomplete="off" />
     </label>
-    <button type="submit">Save credentials</button>
+    <button type="submit" class="btn-primary">Save credentials</button>
+    {#if credentialError}
+      <p class="error" role="alert" style="margin:0">{credentialError}</p>
+    {/if}
   </form>
-  {#if credentialError}
-    <p class="error" role="alert">{credentialError}</p>
-  {/if}
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}
@@ -398,6 +398,13 @@
   .stack-form {
     flex-direction: column;
     align-items: stretch;
+    box-sizing: border-box;
+    max-width: 480px;
+  }
+
+  .stack-form h2,
+  .stack-form p {
+    margin: 0;
   }
 
   .pluggy-grid {
