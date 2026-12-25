@@ -239,35 +239,94 @@
 <section class="operation-screen" aria-label="Operation">
   <div class="screen-inner">
     <div class="screen-top">
-      <span class="brand">monip</span>
-      <span class="sub">operation</span>
-      <a class="exit" href="/">Exit</a>
+      <span class="brand">
+        <span class="logo-badge" aria-hidden="true">m</span>
+        <span>Operation</span>
+      </span>
+      <a class="exit" href="/" aria-label="Exit">
+        <span aria-hidden="true">Esc · </span>Exit
+      </a>
+    </div>
+
+    <div class="dots" aria-hidden="true">
+      <span class:on={step === 'amount'}></span>
+      <span class:on={step === 'from'}></span>
+      <span class:on={step === 'to'}></span>
+      <span class:on={step === 'details' || step === 'approved'}></span>
     </div>
 
     {#if step === 'amount'}
       <div class="step">
+        <p class="step-count">Step 1 of 4 · Amount</p>
         <h2>Amount</h2>
+        <p class="step-desc">Enter transfer amount</p>
         <label class="amount-label">
           <span class="visually-hidden">Amount</span>
-          <input
-            class="amount-input"
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            aria-label="Amount"
-            placeholder="0,00"
-            value={centsToDecimalInput(cents)}
-            oninput={onAmountInput}
-            bind:this={amountInput}
-          />
+          <span class="amount-well">
+            <span class="amount-prefix" aria-hidden="true">R$</span>
+            <input
+              class="amount-input"
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              aria-label="Amount"
+              placeholder="0,00"
+              value={centsToDecimalInput(cents)}
+              oninput={onAmountInput}
+              bind:this={amountInput}
+            />
+          </span>
         </label>
         <p class="hint">
           Type the amount — digits build the cents (1250 → R$ 12,50) — then
           press Enter or Continue.
         </p>
+        <div class="key-hints" aria-hidden="true">
+          <span><kbd>0–9</kbd> cents</span>
+          <span><kbd>⌫</kbd> undo</span>
+          <span><kbd>Enter</kbd> continue</span>
+          <span><kbd>Esc</kbd> clear</span>
+        </div>
+        <div class="keypad" aria-label="Amount keypad">
+          {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as digit (digit)}
+            <button
+              type="button"
+              class="pad-key"
+              onclick={() => pressDigit(digit)}
+              disabled={submitting}
+            >
+              {digit}
+            </button>
+          {/each}
+          <button
+            type="button"
+            class="pad-key fn"
+            onclick={clearAmount}
+            disabled={submitting || cents === 0}
+          >
+            C
+          </button>
+          <button
+            type="button"
+            class="pad-key"
+            onclick={() => pressDigit(0)}
+            disabled={submitting}
+          >
+            0
+          </button>
+          <button
+            type="button"
+            class="pad-key fn"
+            onclick={pressBackspace}
+            disabled={submitting || cents === 0}
+          >
+            ⌫
+          </button>
+        </div>
       </div>
     {:else if step === 'from'}
       <div class="step">
+        <p class="step-count">Step 2 of 4 · From</p>
         <h2>From</h2>
         <p class="hint">
           {formatCents(cents)} · tap an account or search by name
@@ -303,6 +362,7 @@
       </div>
     {:else if step === 'to'}
       <div class="step">
+        <p class="step-count">Step 3 of 4 · To</p>
         <h2>To</h2>
         <p class="hint">
           {formatCents(cents)} · {fromAccount?.name} → tap an account or search by
@@ -339,6 +399,7 @@
       </div>
     {:else if step === 'details'}
       <div class="step">
+        <p class="step-count">Step 4 of 4 · Details</p>
         <h2>Details</h2>
         <p class="summary">
           {formatCents(cents)} · {fromAccount?.name} → {toAccount?.name}
@@ -384,6 +445,7 @@
     {:else}
       <div class="step">
         <p class="approved-icon" aria-hidden="true">✓</p>
+        <p class="step-count">Completed</p>
         <h2>Approved</h2>
         <p class="approved-amount">{formatCents(cents)}</p>
         <p class="summary">{fromAccount?.name} → {toAccount?.name}</p>
@@ -460,7 +522,7 @@
     min-height: 100%;
     max-width: 720px;
     margin: 0 auto;
-    padding: 20px;
+    padding: 24px;
   }
 
   .screen-top {
@@ -470,24 +532,48 @@
   }
 
   .brand {
-    font-size: 1.3rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 17px;
     font-weight: 800;
-    letter-spacing: 0.04em;
-    color: var(--accent);
+    letter-spacing: -0.02em;
+    color: var(--ink);
   }
 
-  .sub {
-    font-size: 0.75rem;
-    font-weight: 700;
-    letter-spacing: 0.22em;
-    text-transform: uppercase;
-    color: var(--muted);
+  .brand .logo-badge {
+    margin-right: 0;
   }
 
   .exit {
     margin-left: auto;
-    color: var(--muted);
+    padding: 6px 12px;
+    border: 1px solid var(--input-border);
+    border-radius: 10px;
+    background: var(--surface);
+    color: var(--ink);
+    font-size: 0.75rem;
     font-weight: 600;
+    text-decoration: none;
+  }
+
+  .dots {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    margin-top: 28px;
+  }
+
+  .dots span {
+    width: 8px;
+    height: 8px;
+    border-radius: 999px;
+    background: var(--head-border);
+  }
+
+  .dots span.on {
+    width: 24px;
+    background: var(--accent);
   }
 
   .step {
@@ -515,21 +601,135 @@
 
   .amount-input {
     width: 100%;
-    padding: 6px 2px 12px;
-    border: 0;
-    border-bottom: 3px solid var(--border);
-    border-radius: 0;
-    background: transparent;
+    padding: 18px 22px;
+    border: 2px solid var(--accent);
+    border-radius: 18px;
+    background: var(--field-bg);
     color: inherit;
     font-size: clamp(2.4rem, 9vw, 3.4rem);
     font-weight: 700;
     font-variant-numeric: tabular-nums;
     caret-color: var(--accent);
+    text-align: right;
   }
 
   .amount-input:focus {
     outline: none;
-    border-bottom-color: var(--accent);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .step-count {
+    margin: 0 0 6px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent);
+  }
+
+  .key-hints {
+    display: none;
+  }
+
+  .key-hints kbd {
+    padding: 2px 7px;
+    border: 1px solid #cbd5e1;
+    border-bottom-width: 2px;
+    border-radius: 5px;
+    font-weight: 700;
+    font-size: 0.6875rem;
+    background: var(--surface);
+    font-family: ui-monospace, monospace;
+    font-size: 0.75rem;
+    color: inherit;
+  }
+
+  .step-desc {
+    margin: 0 0 14px;
+    color: var(--muted);
+    font-size: 1rem;
+  }
+
+  .amount-well {
+    position: relative;
+    display: block;
+  }
+
+  .amount-prefix {
+    position: absolute;
+    left: 22px;
+    top: 50%;
+    transform: translateY(-50%);
+    font-size: clamp(1.4rem, 5vw, 2rem);
+    font-weight: 700;
+    color: var(--muted);
+    pointer-events: none;
+  }
+
+  .amount-well .amount-input {
+    padding-left: 76px;
+  }
+
+  .keypad {
+    display: none;
+  }
+
+  @media (max-width: 759px) {
+    .keypad {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      margin-top: 20px;
+    }
+
+    .pad-key {
+      height: 56px;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--surface);
+      font-size: 1.375rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .pad-key:active {
+      border-color: var(--accent);
+    }
+
+    .pad-key.fn {
+      background: var(--field-bg);
+      color: var(--muted);
+      font-size: 1rem;
+    }
+  }
+
+  @media (min-width: 760px) {
+    .screen-inner {
+      min-height: auto;
+      max-width: 660px;
+      margin: 40px auto;
+      padding: 48px 52px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 24px;
+      box-shadow:
+        0 4px 12px rgba(15, 23, 42, 0.04),
+        0 16px 40px rgba(15, 118, 110, 0.07);
+    }
+
+    .step {
+      margin-top: 22px;
+    }
+
+    .key-hints {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 18px;
+      margin-top: 16px;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
   }
 
   .visually-hidden {
@@ -563,10 +763,11 @@
     align-items: center;
     gap: 12px;
     width: 100%;
-    padding: 16px;
+    padding: 18px;
     border: 1px solid var(--border);
-    border-radius: 10px;
+    border-radius: 16px;
     background: var(--surface);
+    box-shadow: var(--shadow-pop);
     color: inherit;
     font-size: 1.05rem;
     text-align: left;
@@ -627,7 +828,7 @@
     align-items: center;
     justify-content: center;
     padding: 14px 22px;
-    border-radius: 10px;
+    border-radius: var(--radius-control);
     font-size: 1.05rem;
     font-weight: 700;
     text-decoration: none;
@@ -638,7 +839,7 @@
     flex: 1;
     border-color: var(--accent);
     background: var(--accent);
-    color: var(--surface);
+    color: var(--on-accent);
   }
 
   .action.secondary {
