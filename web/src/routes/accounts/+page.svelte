@@ -4,6 +4,7 @@
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { api, ApiError } from '../../lib/api';
   import { clearToken } from '../../lib/token';
+  import { t } from '../../lib/i18n/locale.svelte';
   import type { Account, AccountKind } from '../../lib/types';
 
   let accounts = $state<Account[]>([]);
@@ -63,7 +64,8 @@
       accounts = await api.listAccounts();
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error = err instanceof Error ? err.message : 'Could not load accounts';
+        error =
+          err instanceof Error ? err.message : t('common.loadAccountsError');
       }
     } finally {
       loading = false;
@@ -111,7 +113,7 @@
       submitting = false;
       if (!(await handleUnauthorized(err))) {
         actionError =
-          err instanceof Error ? err.message : 'Could not save account';
+          err instanceof Error ? err.message : t('accounts.saveError');
       }
       return;
     }
@@ -128,7 +130,7 @@
       confirmDeleteId = null;
       if (!(await handleUnauthorized(err))) {
         actionError =
-          err instanceof Error ? err.message : 'Could not delete account';
+          err instanceof Error ? err.message : t('accounts.deleteError');
       }
       return;
     }
@@ -139,37 +141,46 @@
 </script>
 
 <svelte:head>
-  <title>Monip — accounts</title>
+  <title>{t('accounts.title')}</title>
 </svelte:head>
 
-<h1 style="margin-bottom:4px">Accounts</h1>
-<p class="muted" style="margin:0">In-use accounts cannot be deleted.</p>
+<h1 style="margin-bottom:4px">{t('accounts.heading')}</h1>
+<p class="muted" style="margin:0">{t('accounts.hint')}</p>
 
 {#if loading}
-  <p>Loading…</p>
+  <p>{t('common.loading')}</p>
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}
   <form class="card stack-form" onsubmit={submit}>
-    <h2>{editingId !== null ? 'Edit account' : 'New account'}</h2>
+    <h2>
+      {editingId !== null
+        ? t('accounts.editAccount')
+        : t('accounts.newAccount')}
+    </h2>
     <label>
-      Name
-      <input type="text" bind:value={name} placeholder="e.g. Wallet" required />
+      {t('common.name')}
+      <input
+        type="text"
+        bind:value={name}
+        placeholder={t('accounts.namePlaceholder')}
+        required
+      />
     </label>
     <label>
-      Kind
+      {t('common.kind')}
       <select bind:value={kind}>
-        <option value="wallet">wallet</option>
-        <option value="savings">savings</option>
-        <option value="external">external</option>
-        <option value="equity">equity</option>
+        <option value="wallet">{t('kind.wallet')}</option>
+        <option value="savings">{t('kind.savings')}</option>
+        <option value="external">{t('kind.external')}</option>
+        <option value="equity">{t('kind.equity')}</option>
       </select>
     </label>
     {#if kind === 'savings'}
       <label>
-        Parent wallet
+        {t('accounts.parentWallet')}
         <select bind:value={parentAccountId} required>
-          <option value="">Choose a wallet…</option>
+          <option value="">{t('common.chooseWallet')}</option>
           {#each wallets as account (account.id)}
             <option value={String(account.id)}>{account.name}</option>
           {/each}
@@ -182,11 +193,13 @@
         !name.trim() ||
         (kind === 'savings' && parentAccountId === '')}
     >
-      {editingId !== null ? 'Save account' : 'Add account'}
+      {editingId !== null
+        ? t('accounts.saveAccount')
+        : t('accounts.addAccount')}
     </button>
     {#if editingId !== null}
       <button type="button" onclick={resetForm} disabled={submitting}>
-        Cancel
+        {t('common.cancel')}
       </button>
     {/if}
   </form>
@@ -196,12 +209,16 @@
   {/if}
 
   {#if accounts.length === 0}
-    <p class="muted">No accounts yet. Add your first account above.</p>
+    <p class="muted">{t('accounts.empty')}</p>
   {:else}
     <div class="card flush">
       <table>
         <thead>
-          <tr><th>Account</th><th>Kind</th><th>Actions</th></tr>
+          <tr>
+            <th>{t('common.account')}</th><th>{t('common.kind')}</th><th>
+              {t('common.actions')}
+            </th>
+          </tr>
         </thead>
         <tbody>
           {#snippet accountRow(
@@ -216,9 +233,9 @@
                     type="button"
                     class="tree-toggle"
                     aria-expanded={expandedWalletIds.has(account.id)}
-                    aria-label="{expandedWalletIds.has(account.id)
-                      ? 'Hide'
-                      : 'Show'} savings for {account.name}"
+                    aria-label={expandedWalletIds.has(account.id)
+                      ? t('common.hideSavings', { name: account.name })
+                      : t('common.showSavings', { name: account.name })}
                     onclick={() => toggleWallet(account.id)}
                   >
                     <span
@@ -233,15 +250,17 @@
                 {/if}{account.name}{#if savingsCount > 0}<span
                     class="tree-count"
                   >
-                    · {savingsCount} savings
+                    {t('common.savingsCount', { count: savingsCount })}
                   </span>{/if}
               </td>
               <td>
-                <span class="badge b-{account.kind}">{account.kind}</span>
+                <span class="badge b-{account.kind}">
+                  {t(`kind.${account.kind}`)}
+                </span>
               </td>
               <td>
                 <button type="button" onclick={() => startEdit(account)}>
-                  Edit
+                  {t('common.edit')}
                 </button>
                 {#if confirmDeleteId === account.id}
                   <button
@@ -249,20 +268,20 @@
                     class="danger"
                     onclick={() => remove(account.id)}
                   >
-                    Confirm delete
+                    {t('common.confirmDelete')}
                   </button>
                   <button
                     type="button"
                     onclick={() => (confirmDeleteId = null)}
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                 {:else}
                   <button
                     type="button"
                     onclick={() => (confirmDeleteId = account.id)}
                   >
-                    Delete
+                    {t('common.delete')}
                   </button>
                 {/if}
               </td>

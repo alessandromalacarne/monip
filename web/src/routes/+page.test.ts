@@ -76,7 +76,7 @@ describe('dashboard accounts tree', () => {
       screen.getByRole('button', { name: 'Show savings for Checking' }),
     );
     expect(screen.getByText('Emergency fund')).toBeTruthy();
-    expect(screen.getByText('R$ 50,00')).toBeTruthy();
+    expect(screen.getByText('R$50.00')).toBeTruthy();
   });
 
   it('offers no expander for a wallet without savings', async () => {
