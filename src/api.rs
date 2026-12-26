@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::extract::{FromRequest, Request, State};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::get;
@@ -74,6 +74,20 @@ where
             .await
             .map_err(|rejection| AppError::validation(rejection.body_text()))?;
         Ok(Self(value))
+    }
+}
+
+/// A fetched record as JSON, or the resource's 404.
+pub(crate) fn found<T>(value: Option<T>, message: String) -> Result<Json<T>, AppError> {
+    value.map(Json).ok_or_else(|| AppError::not_found(message))
+}
+
+/// A deletion's 204, or the resource's 404 when nothing was deleted.
+pub(crate) fn deleted(was_deleted: bool, message: String) -> Result<StatusCode, AppError> {
+    if was_deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::not_found(message))
     }
 }
 

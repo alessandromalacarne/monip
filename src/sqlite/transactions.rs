@@ -18,22 +18,58 @@ fn leg_from_row(row: &SqliteRow) -> Result<Leg, StoreError> {
     })
 }
 
-async fn account_exists(conn: &mut SqliteConnection, id: i64) -> Result<bool, StoreError> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts WHERE id = ?")
-        .bind(id)
-        .fetch_one(conn)
-        .await
-        .map_err(map_db)?;
-    Ok(count > 0)
+async fn legs_for(
+    conn: &mut SqliteConnection,
+    transaction_id: i64,
+) -> Result<Vec<Leg>, StoreError> {
+    let leg_rows = sqlx::query(
+        "SELECT id, transaction_id, account_id, amount_cents
+         FROM legs WHERE transaction_id = ? ORDER BY id",
+    )
+    .bind(transaction_id)
+    .fetch_all(&mut *conn)
+    .await
+    .map_err(map_db)?;
+    leg_rows.iter().map(leg_from_row).collect()
 }
 
-async fn category_exists(conn: &mut SqliteConnection, id: i64) -> Result<bool, StoreError> {
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM categories WHERE id = ?")
-        .bind(id)
-        .fetch_one(conn)
-        .await
-        .map_err(map_db)?;
-    Ok(count > 0)
+fn transaction_from_row(row: &SqliteRow, legs: Vec<Leg>) -> Result<Transaction, StoreError> {
+    Ok(Transaction {
+        id: row.try_get("id").map_err(map_db)?,
+        date: row.try_get("date").map_err(map_db)?,
+        description: row.try_get("description").map_err(map_db)?,
+        category_id: row.try_get("category_id").map_err(map_db)?,
+        legs,
+    })
+}
+
+async fn get_transaction_on(
+    conn: &mut SqliteConnection,
+    id: i64,
+) -> Result<Option<Transaction>, StoreError> {
+    let row =
+        sqlx::query("SELECT id, date, description, category_id FROM transactions WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *conn)
+            .await
+            .map_err(map_db)?;
+    let Some(row) = row else {
+        return Ok(None);
+    };
+    let legs = legs_for(conn, id).await?;
+    transaction_from_row(&row, legs).map(Some)
+}
+
+/// `table` is an internal literal ("accounts"/"categories") from
+/// `validate_references`, never user input; AssertSqlSafe marks that audit point.
+async fn row_exists(conn: &mut SqliteConnection, table: &str, id: i64) -> Result<bool, StoreError> {
+    sqlx::query_scalar::<_, bool>(sqlx::AssertSqlSafe(format!(
+        "SELECT EXISTS(SELECT 1 FROM {table} WHERE id = ?)"
+    )))
+    .bind(id)
+    .fetch_one(&mut *conn)
+    .await
+    .map_err(map_db)
 }
 
 async fn validate_references(
@@ -41,7 +77,7 @@ async fn validate_references(
     new: &NewTransaction,
 ) -> Result<(), StoreError> {
     for leg in &new.legs {
-        if !account_exists(&mut *conn, leg.account_id).await? {
+        if !row_exists(&mut *conn, "accounts", leg.account_id).await? {
             return Err(StoreError::Invalid(format!(
                 "account {} does not exist",
                 leg.account_id
@@ -49,7 +85,7 @@ async fn validate_references(
         }
     }
     if let Some(category_id) = new.category_id
-        && !category_exists(&mut *conn, category_id).await?
+        && !row_exists(&mut *conn, "categories", category_id).await?
     {
         return Err(StoreError::Invalid(format!(
             "category {category_id} does not exist"
@@ -205,25 +241,8 @@ pub(super) async fn get_imported_on(
         return Ok(None);
     };
     let id: i64 = row.try_get("id").map_err(map_db)?;
-    let leg_rows = sqlx::query(
-        "SELECT id, transaction_id, account_id, amount_cents
-         FROM legs WHERE transaction_id = ? ORDER BY id",
-    )
-    .bind(id)
-    .fetch_all(conn)
-    .await
-    .map_err(map_db)?;
-    let legs = leg_rows
-        .iter()
-        .map(leg_from_row)
-        .collect::<Result<_, _>>()?;
-    Ok(Some(Transaction {
-        id,
-        date: row.try_get("date").map_err(map_db)?,
-        description: row.try_get("description").map_err(map_db)?,
-        category_id: row.try_get("category_id").map_err(map_db)?,
-        legs,
-    }))
+    let legs = legs_for(conn, id).await?;
+    transaction_from_row(&row, legs).map(Some)
 }
 
 #[async_trait]
@@ -255,46 +274,15 @@ impl TransactionStore for SqliteStore {
         let mut transactions = Vec::with_capacity(rows.len());
         for row in &rows {
             let id: i64 = row.try_get("id").map_err(map_db)?;
-            transactions.push(Transaction {
-                id,
-                date: row.try_get("date").map_err(map_db)?,
-                description: row.try_get("description").map_err(map_db)?,
-                category_id: row.try_get("category_id").map_err(map_db)?,
-                legs: legs_by_transaction.remove(&id).unwrap_or_default(),
-            });
+            let legs = legs_by_transaction.remove(&id).unwrap_or_default();
+            transactions.push(transaction_from_row(row, legs)?);
         }
         Ok(transactions)
     }
 
     async fn get_transaction(&self, id: i64) -> Result<Option<Transaction>, StoreError> {
-        let row =
-            sqlx::query("SELECT id, date, description, category_id FROM transactions WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await
-                .map_err(map_db)?;
-        let Some(row) = row else {
-            return Ok(None);
-        };
-        let leg_rows = sqlx::query(
-            "SELECT id, transaction_id, account_id, amount_cents
-             FROM legs WHERE transaction_id = ? ORDER BY id",
-        )
-        .bind(id)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(map_db)?;
-        let legs = leg_rows
-            .iter()
-            .map(leg_from_row)
-            .collect::<Result<_, _>>()?;
-        Ok(Some(Transaction {
-            id,
-            date: row.try_get("date").map_err(map_db)?,
-            description: row.try_get("description").map_err(map_db)?,
-            category_id: row.try_get("category_id").map_err(map_db)?,
-            legs,
-        }))
+        let mut conn = self.pool.acquire().await.map_err(map_db)?;
+        get_transaction_on(&mut conn, id).await
     }
 
     async fn create_transaction(&self, new: NewTransaction) -> Result<Transaction, StoreError> {

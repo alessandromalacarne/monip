@@ -46,10 +46,10 @@ async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     if transactions.is_empty() && legs.is_empty() {
         return Ok(());
     }
-    let has_category = transactions.iter().any(|c| c == "category_id");
-    let has_source = transactions.iter().any(|c| c == "source");
-    let has_external_id = transactions.iter().any(|c| c == "external_id");
-    let legs_have_category = legs.iter().any(|c| c == "category_id");
+    let has_category = has_column(&transactions, "category_id");
+    let has_source = has_column(&transactions, "source");
+    let has_external_id = has_column(&transactions, "external_id");
+    let legs_have_category = has_column(&legs, "category_id");
     let import_columns_consistent = has_source == has_external_id;
     if has_category && !legs_have_category && import_columns_consistent {
         return Ok(());
@@ -61,16 +61,20 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let transactions = table_columns(pool, "transactions").await?;
     let legs = table_columns(pool, "legs").await?;
     let accounts = table_columns(pool, "accounts").await?;
-    let shape_ok = transactions.iter().any(|c| c == "category_id")
-        && transactions.iter().any(|c| c == "source")
-        && transactions.iter().any(|c| c == "external_id")
-        && !legs.iter().any(|c| c == "category_id")
-        && accounts.iter().any(|c| c == "parent_account_id");
+    let shape_ok = has_column(&transactions, "category_id")
+        && has_column(&transactions, "source")
+        && has_column(&transactions, "external_id")
+        && !has_column(&legs, "category_id")
+        && has_column(&accounts, "parent_account_id");
     if shape_ok {
         Ok(())
     } else {
         Err(unsupported_format())
     }
+}
+
+fn has_column(columns: &[String], name: &str) -> bool {
+    columns.iter().any(|column| column == name)
 }
 
 async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, sqlx::Error> {

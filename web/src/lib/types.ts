@@ -50,12 +50,7 @@ export interface NewTransaction {
   legs: NewLeg[];
 }
 
-export interface AccountWithBalance {
-  id: number;
-  name: string;
-  kind: AccountKind;
-  /** Wallet a savings account lives inside; null for other kinds. */
-  parent_account_id: number | null;
+export interface AccountWithBalance extends Account {
   balance_cents: number;
 }
 

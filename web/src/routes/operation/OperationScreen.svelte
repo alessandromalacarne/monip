@@ -5,8 +5,10 @@
     backspaceDigit,
     MAX_DIGIT_ENTRY_CENTS,
   } from '../../lib/digitEntry';
+  import { errorMessage } from '../../lib/errors';
   import { centsToDecimalInput, formatCents } from '../../lib/money';
   import { t } from '../../lib/i18n/locale.svelte';
+  import { buildTransferTransaction } from '../../lib/transactions';
   import type { Account, Category, NewTransaction } from '../../lib/types';
 
   interface Props {
@@ -173,24 +175,23 @@
     submitting = true;
     error = null;
     try {
-      const saved = await onSubmit({
-        date,
-        description:
-          description.trim() ||
-          toAccount?.name ||
-          t('common.defaultTransferDescription'),
-        category_id: categoryId === '' ? null : categoryId,
-        legs: [
-          { account_id: fromId, amount_cents: -cents },
-          { account_id: toId, amount_cents: cents },
-        ],
-      });
+      const saved = await onSubmit(
+        buildTransferTransaction({
+          date,
+          description,
+          toName: toAccount?.name,
+          categoryId,
+          fromId,
+          toId,
+          amountCents: cents,
+          fallbackDescription: t('common.defaultTransferDescription'),
+        }),
+      );
       // Only a real save advances to Approved. False means the save handled
       // the failure itself (401 redirect in flight); stay on Details.
       if (saved) step = 'approved';
     } catch (err) {
-      error =
-        err instanceof Error ? err.message : t('common.saveTransactionError');
+      error = errorMessage(err, t('common.saveTransactionError'));
     } finally {
       submitting = false;
     }
@@ -259,6 +260,40 @@
       <span class:on={step === 'to'}></span>
       <span class:on={step === 'details' || step === 'approved'}></span>
     </div>
+
+    {#snippet accountPicker(
+      list: Account[],
+      choose: (account: Account) => void,
+    )}
+      <label class="account-search">
+        <span class="visually-hidden">{t('operation.searchAccounts')}</span>
+        <input
+          type="search"
+          aria-label={t('operation.searchAccounts')}
+          placeholder={t('operation.searchByName')}
+          autocomplete="off"
+          bind:value={accountQuery}
+          bind:this={accountSearchInput}
+          disabled={submitting}
+        />
+      </label>
+      {#if list.length === 0}
+        <p class="hint">{t('operation.noAccountsMatch')}</p>
+      {/if}
+      <div class="account-list">
+        {#each list as account (account.id)}
+          <button
+            type="button"
+            class="account-option"
+            onclick={() => choose(account)}
+            disabled={submitting}
+          >
+            <span class="account-name">{account.name}</span>
+            <span class="account-kind">{t(`kind.${account.kind}`)}</span>
+          </button>
+        {/each}
+      </div>
+    {/snippet}
 
     {#if step === 'amount'}
       <div class="step">
@@ -341,34 +376,7 @@
         <p class="hint">
           {t('operation.fromHint', { amount: formatCents(cents) })}
         </p>
-        <label class="account-search">
-          <span class="visually-hidden">{t('operation.searchAccounts')}</span>
-          <input
-            type="search"
-            aria-label={t('operation.searchAccounts')}
-            placeholder={t('operation.searchByName')}
-            autocomplete="off"
-            bind:value={accountQuery}
-            bind:this={accountSearchInput}
-            disabled={submitting}
-          />
-        </label>
-        {#if visibleFromAccounts.length === 0}
-          <p class="hint">{t('operation.noAccountsMatch')}</p>
-        {/if}
-        <div class="account-list">
-          {#each visibleFromAccounts as account (account.id)}
-            <button
-              type="button"
-              class="account-option"
-              onclick={() => chooseFrom(account)}
-              disabled={submitting}
-            >
-              <span class="account-name">{account.name}</span>
-              <span class="account-kind">{t(`kind.${account.kind}`)}</span>
-            </button>
-          {/each}
-        </div>
+        {@render accountPicker(visibleFromAccounts, chooseFrom)}
       </div>
     {:else if step === 'to'}
       <div class="step">
@@ -382,34 +390,7 @@
             from: fromAccount?.name ?? '',
           })}
         </p>
-        <label class="account-search">
-          <span class="visually-hidden">{t('operation.searchAccounts')}</span>
-          <input
-            type="search"
-            aria-label={t('operation.searchAccounts')}
-            placeholder={t('operation.searchByName')}
-            autocomplete="off"
-            bind:value={accountQuery}
-            bind:this={accountSearchInput}
-            disabled={submitting}
-          />
-        </label>
-        {#if visibleToAccounts.length === 0}
-          <p class="hint">{t('operation.noAccountsMatch')}</p>
-        {/if}
-        <div class="account-list">
-          {#each visibleToAccounts as account (account.id)}
-            <button
-              type="button"
-              class="account-option"
-              onclick={() => chooseTo(account)}
-              disabled={submitting}
-            >
-              <span class="account-name">{account.name}</span>
-              <span class="account-kind">{t(`kind.${account.kind}`)}</span>
-            </button>
-          {/each}
-        </div>
+        {@render accountPicker(visibleToAccounts, chooseTo)}
       </div>
     {:else if step === 'details'}
       <div class="step">
@@ -748,15 +729,6 @@
       color: var(--muted);
       font-size: 0.85rem;
     }
-  }
-
-  .visually-hidden {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 
   .account-search {

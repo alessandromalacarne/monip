@@ -1,13 +1,14 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-  import { api, ApiError } from '../lib/api';
+  import { SvelteSet } from 'svelte/reactivity';
+  import { groupSavingsByParent, toggleExpandedWallet } from '../lib/accounts';
+  import { api } from '../lib/api';
   import { formatShortDay, isoDate } from '../lib/date';
+  import { errorMessage } from '../lib/errors';
   import { t } from '../lib/i18n/locale.svelte';
   import { formatCents } from '../lib/money';
-  import { clearToken } from '../lib/token';
-  import type { AccountWithBalance, Dashboard } from '../lib/types';
+  import { handleUnauthorized } from '../lib/session';
+  import type { Dashboard } from '../lib/types';
 
   const now = new Date();
   const initialFrom = isoDate(new Date(now.getFullYear(), now.getMonth(), 1));
@@ -25,13 +26,9 @@
     try {
       dashboard = await api.getDashboard(from, to);
     } catch (err) {
-      if (err instanceof ApiError && err.status === 401) {
-        clearToken();
-        await invalidateAll();
-        await goto('/login');
-        return;
+      if (!(await handleUnauthorized(err))) {
+        error = errorMessage(err, t('dashboard.loadError'));
       }
-      error = err instanceof Error ? err.message : t('dashboard.loadError');
     } finally {
       loading = false;
     }
@@ -54,26 +51,10 @@
       (account) => account.kind === 'external' || account.kind === 'equity',
     ) ?? [],
   );
-  const savingsByParent = $derived.by(() => {
-    const grouped = new SvelteMap<number, AccountWithBalance[]>();
-    for (const account of dashboard?.accounts ?? []) {
-      if (account.kind === 'savings' && account.parent_account_id !== null) {
-        const siblings = grouped.get(account.parent_account_id) ?? [];
-        siblings.push(account);
-        grouped.set(account.parent_account_id, siblings);
-      }
-    }
-    return grouped;
-  });
+  const savingsByParent = $derived(
+    groupSavingsByParent(dashboard?.accounts ?? []),
+  );
   const expandedWalletIds = new SvelteSet<number>();
-
-  function toggleWallet(id: number) {
-    if (expandedWalletIds.has(id)) {
-      expandedWalletIds.delete(id);
-    } else {
-      expandedWalletIds.add(id);
-    }
-  }
   const periodInflowCents = $derived(
     (dashboard?.category_totals ?? [])
       .filter((total) => total.amount_cents > 0)
@@ -205,7 +186,8 @@
                       aria-label={expanded
                         ? t('common.hideSavings', { name: account.name })
                         : t('common.showSavings', { name: account.name })}
-                      onclick={() => toggleWallet(account.id)}
+                      onclick={() =>
+                        toggleExpandedWallet(expandedWalletIds, account.id)}
                     >
                       <span class="tree-chevron" class:open={expanded}>›</span>
                     </button>

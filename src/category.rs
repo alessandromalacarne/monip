@@ -7,7 +7,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::api::ApiJson;
+use crate::api::{ApiJson, deleted, found};
 use crate::error::{AppError, StoreError};
 use crate::validation::normalize_name;
 
@@ -53,11 +53,10 @@ async fn get_category(
     State(categories): State<Arc<dyn CategoryStore>>,
     Path(id): Path<i64>,
 ) -> Result<Json<Category>, AppError> {
-    categories
-        .get_category(id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found(format!("category {id} not found")))
+    found(
+        categories.get_category(id).await?,
+        format!("category {id} not found"),
+    )
 }
 
 async fn create_category(
@@ -75,20 +74,18 @@ async fn update_category(
     ApiJson(payload): ApiJson<CategoryPayload>,
 ) -> Result<Json<Category>, AppError> {
     let name = normalize_name("name", &payload.name).map_err(AppError::validation)?;
-    categories
-        .update_category(id, &name)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found(format!("category {id} not found")))
+    found(
+        categories.update_category(id, &name).await?,
+        format!("category {id} not found"),
+    )
 }
 
 async fn delete_category(
     State(categories): State<Arc<dyn CategoryStore>>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, AppError> {
-    if categories.delete_category(id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::not_found(format!("category {id} not found")))
-    }
+    deleted(
+        categories.delete_category(id).await?,
+        format!("category {id} not found"),
+    )
 }

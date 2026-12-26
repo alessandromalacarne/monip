@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { api, ApiError } from '../../lib/api';
-  import { clearToken } from '../../lib/token';
+  import { api } from '../../lib/api';
+  import { errorMessage } from '../../lib/errors';
+  import { handleUnauthorized } from '../../lib/session';
   import {
     clearPluggyCredentials,
     loadPluggyCredentials,
@@ -62,16 +62,6 @@
       : 0,
   );
 
-  async function handleUnauthorized(err: unknown): Promise<boolean> {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      await invalidateAll();
-      await goto('/login');
-      return true;
-    }
-    return false;
-  }
-
   async function loadAll() {
     loading = true;
     error = null;
@@ -92,7 +82,7 @@
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error = err instanceof Error ? err.message : t('pluggy.loadError');
+        error = errorMessage(err, t('pluggy.loadError'));
       }
     } finally {
       loading = false;
@@ -119,10 +109,7 @@
       if (await handleUnauthorized(err)) {
         return;
       }
-      credentialError =
-        err instanceof Error
-          ? err.message
-          : t('pluggy.validateCredentialsError');
+      credentialError = errorMessage(err, t('pluggy.validateCredentialsError'));
       return;
     }
     savePluggyCredentials(entered);
@@ -165,8 +152,7 @@
     } catch (err) {
       syncing = false;
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : t('pluggy.syncError');
+        actionError = errorMessage(err, t('pluggy.syncError'));
       }
       return;
     }
@@ -206,8 +192,7 @@
           });
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : t('pluggy.openingError');
+        actionError = errorMessage(err, t('pluggy.openingError'));
       }
     }
     openingPosting = false;
@@ -527,8 +512,6 @@
   }
 
   .stack-form {
-    flex-direction: column;
-    align-items: stretch;
     box-sizing: border-box;
     max-width: 480px;
   }
