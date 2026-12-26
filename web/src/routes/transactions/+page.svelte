@@ -1,12 +1,12 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
   import TransferForm from './TransferForm.svelte';
-  import { api, ApiError } from '../../lib/api';
+  import { api } from '../../lib/api';
   import { formatMonthYear } from '../../lib/date';
+  import { errorMessage } from '../../lib/errors';
   import { t } from '../../lib/i18n/locale.svelte';
   import { formatCents } from '../../lib/money';
-  import { clearToken } from '../../lib/token';
+  import { handleUnauthorized } from '../../lib/session';
   import type {
     Account,
     Category,
@@ -38,16 +38,6 @@
     new Map(accounts.map((account) => [account.id, account.kind])),
   );
 
-  async function handleUnauthorized(err: unknown): Promise<boolean> {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      await invalidateAll();
-      await goto('/login');
-      return true;
-    }
-    return false;
-  }
-
   async function loadAll() {
     loading = true;
     error = null;
@@ -59,8 +49,7 @@
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error =
-          err instanceof Error ? err.message : t('transactions.loadError');
+        error = errorMessage(err, t('transactions.loadError'));
       }
     } finally {
       loading = false;
@@ -146,8 +135,7 @@
       await api.deleteTransaction(id);
     } catch (err) {
       if (await handleUnauthorized(err)) return;
-      error =
-        err instanceof Error ? err.message : t('transactions.deleteError');
+      error = errorMessage(err, t('transactions.deleteError'));
       return;
     }
     confirmDeleteId = null;
@@ -350,11 +338,5 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-
-  .danger {
-    border-color: var(--error);
-    color: var(--error);
-    font-weight: 700;
   }
 </style>

@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { api, ApiError } from '../../lib/api';
-  import { clearToken } from '../../lib/token';
+  import { api } from '../../lib/api';
+  import { errorMessage } from '../../lib/errors';
+  import { handleUnauthorized } from '../../lib/session';
   import { t } from '../../lib/i18n/locale.svelte';
   import type { Category } from '../../lib/types';
 
@@ -15,16 +15,6 @@
   let confirmDeleteId = $state<number | null>(null);
   let submitting = $state(false);
 
-  async function handleUnauthorized(err: unknown): Promise<boolean> {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      await invalidateAll();
-      await goto('/login');
-      return true;
-    }
-    return false;
-  }
-
   async function loadAll() {
     loading = true;
     error = null;
@@ -32,7 +22,7 @@
       categories = await api.listCategories();
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error = err instanceof Error ? err.message : t('categories.loadError');
+        error = errorMessage(err, t('categories.loadError'));
       }
     } finally {
       loading = false;
@@ -68,8 +58,7 @@
     } catch (err) {
       submitting = false;
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : t('categories.saveError');
+        actionError = errorMessage(err, t('categories.saveError'));
       }
       return;
     }
@@ -85,8 +74,7 @@
     } catch (err) {
       confirmDeleteId = null;
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : t('categories.deleteError');
+        actionError = errorMessage(err, t('categories.deleteError'));
       }
       return;
     }
@@ -187,16 +175,3 @@
     </div>
   {/if}
 {/if}
-
-<style>
-  .stack-form {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .danger {
-    border-color: var(--error);
-    color: var(--error);
-    font-weight: 700;
-  }
-</style>

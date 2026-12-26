@@ -1,9 +1,13 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { SvelteMap, SvelteSet } from 'svelte/reactivity';
-  import { api, ApiError } from '../../lib/api';
-  import { clearToken } from '../../lib/token';
+  import { SvelteSet } from 'svelte/reactivity';
+  import {
+    groupSavingsByParent,
+    toggleExpandedWallet,
+  } from '../../lib/accounts';
+  import { api } from '../../lib/api';
+  import { errorMessage } from '../../lib/errors';
+  import { handleUnauthorized } from '../../lib/session';
   import { t } from '../../lib/i18n/locale.svelte';
   import type { Account, AccountKind } from '../../lib/types';
 
@@ -24,38 +28,10 @@
   const topLevelAccounts = $derived(
     accounts.filter((account) => account.kind !== 'savings'),
   );
-  const savingsByParent = $derived.by(() => {
-    const grouped = new SvelteMap<number, Account[]>();
-    for (const account of accounts) {
-      if (account.kind === 'savings' && account.parent_account_id !== null) {
-        const siblings = grouped.get(account.parent_account_id) ?? [];
-        siblings.push(account);
-        grouped.set(account.parent_account_id, siblings);
-      }
-    }
-    return grouped;
-  });
+  const savingsByParent = $derived(groupSavingsByParent(accounts));
   const expandedWalletIds = new SvelteSet<number>();
-
-  function toggleWallet(id: number) {
-    if (expandedWalletIds.has(id)) {
-      expandedWalletIds.delete(id);
-    } else {
-      expandedWalletIds.add(id);
-    }
-  }
   let confirmDeleteId = $state<number | null>(null);
   let submitting = $state(false);
-
-  async function handleUnauthorized(err: unknown): Promise<boolean> {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      await invalidateAll();
-      await goto('/login');
-      return true;
-    }
-    return false;
-  }
 
   async function loadAll() {
     loading = true;
@@ -64,8 +40,7 @@
       accounts = await api.listAccounts();
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error =
-          err instanceof Error ? err.message : t('common.loadAccountsError');
+        error = errorMessage(err, t('common.loadAccountsError'));
       }
     } finally {
       loading = false;
@@ -112,8 +87,7 @@
     } catch (err) {
       submitting = false;
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : t('accounts.saveError');
+        actionError = errorMessage(err, t('accounts.saveError'));
       }
       return;
     }
@@ -129,8 +103,7 @@
     } catch (err) {
       confirmDeleteId = null;
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : t('accounts.deleteError');
+        actionError = errorMessage(err, t('accounts.deleteError'));
       }
       return;
     }
@@ -236,7 +209,8 @@
                     aria-label={expandedWalletIds.has(account.id)
                       ? t('common.hideSavings', { name: account.name })
                       : t('common.showSavings', { name: account.name })}
-                    onclick={() => toggleWallet(account.id)}
+                    onclick={() =>
+                      toggleExpandedWallet(expandedWalletIds, account.id)}
                   >
                     <span
                       class="tree-chevron"
@@ -301,16 +275,3 @@
     </div>
   {/if}
 {/if}
-
-<style>
-  .stack-form {
-    flex-direction: column;
-    align-items: stretch;
-  }
-
-  .danger {
-    border-color: var(--error);
-    color: var(--error);
-    font-weight: 700;
-  }
-</style>

@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
   import OperationScreen from './OperationScreen.svelte';
-  import { api, ApiError } from '../../lib/api';
-  import { clearToken } from '../../lib/token';
+  import { api } from '../../lib/api';
+  import { errorMessage } from '../../lib/errors';
+  import { handleUnauthorized } from '../../lib/session';
   import { t } from '../../lib/i18n/locale.svelte';
   import type { Account, Category, NewTransaction } from '../../lib/types';
 
@@ -11,16 +11,6 @@
   let categories = $state<Category[]>([]);
   let error = $state<string | null>(null);
   let loading = $state(true);
-
-  async function handleUnauthorized(err: unknown): Promise<boolean> {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      await invalidateAll();
-      await goto('/login');
-      return true;
-    }
-    return false;
-  }
 
   async function loadAll() {
     loading = true;
@@ -32,8 +22,7 @@
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error =
-          err instanceof Error ? err.message : t('common.loadAccountsError');
+        error = errorMessage(err, t('common.loadAccountsError'));
       }
     } finally {
       loading = false;
