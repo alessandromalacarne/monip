@@ -29,23 +29,21 @@ pub(super) fn supported_amount_cents(tx: &PluggyTransaction) -> Option<i64> {
 /// Pluggy dates are ISO-8601 UTC; the ledger date is the Brazilian (GMT-3)
 /// calendar date, per Pluggy's own guidance. Brazil has no DST since 2019,
 /// so a fixed -03:00 offset is the calendar rule this ledger already uses.
-fn brazil_offset() -> Option<FixedOffset> {
-    FixedOffset::east_opt(-3 * 60 * 60)
+fn brazil_offset() -> FixedOffset {
+    FixedOffset::east_opt(-3 * 60 * 60).expect("the fixed -03:00 Brazil offset is valid")
 }
 
 pub(super) fn today_in_brazil() -> String {
-    let now = chrono::Utc::now();
-    match brazil_offset() {
-        Some(offset) => now.with_timezone(&offset).date_naive(),
-        None => now.date_naive(),
-    }
-    .format("%Y-%m-%d")
-    .to_string()
+    chrono::Utc::now()
+        .with_timezone(&brazil_offset())
+        .date_naive()
+        .format("%Y-%m-%d")
+        .to_string()
 }
 
 pub(super) fn pluggy_date(value: &str) -> Option<String> {
     if let Ok(parsed) = DateTime::parse_from_rfc3339(value) {
-        let offset = brazil_offset()?;
+        let offset = brazil_offset();
         return Some(parsed.with_timezone(&offset).format("%Y-%m-%d").to_string());
     }
     let prefix = value.get(..10)?;
