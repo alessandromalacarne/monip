@@ -3,15 +3,20 @@ import { centsToDecimalInput, formatCents, parseToCents } from './money';
 
 describe('formatCents', () => {
   it('formats zero', () => {
-    expect(formatCents(0)).toMatch(/R\$\s0,00/);
+    expect(formatCents(0, 'pt-BR')).toMatch(/R\$\s0,00/);
   });
 
   it('formats positive amounts with pt-BR grouping', () => {
-    expect(formatCents(123456)).toMatch(/R\$\s1\.234,56/);
+    expect(formatCents(123456, 'pt-BR')).toMatch(/R\$\s1\.234,56/);
   });
 
   it('formats negative amounts', () => {
-    expect(formatCents(-123456)).toMatch(/^-R\$\s1\.234,56$/);
+    expect(formatCents(-123456, 'pt-BR')).toMatch(/^-R\$\s1\.234,56$/);
+  });
+
+  it('formats BRL amounts with English grouping', () => {
+    expect(formatCents(123456, 'en')).toBe('R$1,234.56');
+    expect(formatCents(-123456, 'en')).toBe('-R$1,234.56');
   });
 });
 
@@ -56,8 +61,13 @@ describe('parseToCents', () => {
 
 describe('centsToDecimalInput', () => {
   it('renders edit-form values without the currency symbol', () => {
-    expect(centsToDecimalInput(0)).toBe('0,00');
-    expect(centsToDecimalInput(-5)).toBe('-0,05');
-    expect(centsToDecimalInput(123456)).toBe('1.234,56');
+    expect(centsToDecimalInput(0, 'pt-BR')).toBe('0,00');
+    expect(centsToDecimalInput(-5, 'pt-BR')).toBe('-0,05');
+    expect(centsToDecimalInput(123456, 'pt-BR')).toBe('1.234,56');
+  });
+
+  it('renders edit-form values with English separators', () => {
+    expect(centsToDecimalInput(0, 'en')).toBe('0.00');
+    expect(centsToDecimalInput(123456, 'en')).toBe('1,234.56');
   });
 });
