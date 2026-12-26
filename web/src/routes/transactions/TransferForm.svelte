@@ -1,5 +1,6 @@
 <script lang="ts">
   import { todayIso } from '../../lib/date';
+  import { t } from '../../lib/i18n/locale.svelte';
   import { centsToDecimalInput, parseToCents } from '../../lib/money';
   import type {
     Account,
@@ -49,9 +50,9 @@
 
   const amountCents = $derived(parseToCents(amount));
   const validationError = $derived.by(() => {
-    if (amountCents === null) return 'Enter an amount, e.g. 10,00';
-    if (amountCents <= 0) return 'Amount must be greater than zero';
-    if (fromId === toId) return 'From and to must be different accounts';
+    if (amountCents === null) return t('transfer.validationAmount');
+    if (amountCents <= 0) return t('transfer.validationPositive');
+    if (fromId === toId) return t('transfer.validationDifferent');
     return null;
   });
 
@@ -65,7 +66,10 @@
     try {
       await onSubmit({
         date,
-        description: description.trim() || toAccount?.name || 'Transfer',
+        description:
+          description.trim() ||
+          toAccount?.name ||
+          t('common.defaultTransferDescription'),
         category_id: categoryId === '' ? null : categoryId,
         legs: [
           { account_id: fromId, amount_cents: -amountCents },
@@ -74,36 +78,37 @@
       });
     } catch (err) {
       submitting = false;
-      error = err instanceof Error ? err.message : 'Could not save transaction';
+      error =
+        err instanceof Error ? err.message : t('common.saveTransactionError');
     }
   }
 </script>
 
 <form class="transfer-form" onsubmit={submit}>
-  <h2>{initial ? 'Edit transfer' : 'New transfer'}</h2>
+  <h2>{initial ? t('transfer.titleEdit') : t('transfer.titleNew')}</h2>
 
   <div class="sentence">
-    <span>Transfer</span>
+    <span>{t('transfer.transferWord')}</span>
     <label>
-      Amount (BRL)
+      {t('transfer.amountLabel')}
       <input
         type="text"
         inputmode="decimal"
-        placeholder="0,00"
+        placeholder={t('common.amountPlaceholder')}
         bind:value={amount}
       />
     </label>
     <label>
-      From
+      {t('common.from')}
       <select bind:value={fromId}>
         {#each accounts as account (account.id)}
           <option value={account.id}>{account.name}</option>
         {/each}
       </select>
     </label>
-    <span>to</span>
+    <span>{t('transfer.toWord')}</span>
     <label>
-      To
+      {t('common.to')}
       <select bind:value={toId}>
         {#each accounts as account (account.id)}
           <option value={account.id}>{account.name}</option>
@@ -119,7 +124,7 @@
         onclick={() => (showDetails = !showDetails)}
         aria-expanded={showDetails}
       >
-        {showDetails ? 'Hide details' : 'Details'}
+        {showDetails ? t('transfer.hideDetails') : t('common.details')}
       </button>
     </div>
   {/if}
@@ -127,21 +132,21 @@
   {#if showDetails}
     <div class="row">
       <label class="grow">
-        Description
+        {t('common.description')}
         <input
           type="text"
           bind:value={description}
-          placeholder={toAccount?.name ?? 'Description'}
+          placeholder={toAccount?.name ?? t('common.description')}
         />
       </label>
       <label>
-        Date
+        {t('common.date')}
         <input type="date" bind:value={date} required />
       </label>
       <label>
-        Category
+        {t('common.category')}
         <select bind:value={categoryId}>
-          <option value="">None</option>
+          <option value="">{t('common.none')}</option>
           {#each categories as category (category.id)}
             <option value={category.id}>{category.name}</option>
           {/each}
@@ -159,10 +164,10 @@
 
   <div class="row">
     <button type="submit" disabled={submitting || validationError !== null}>
-      {initial ? 'Save transfer' : 'Add transfer'}
+      {initial ? t('transfer.save') : t('transfer.add')}
     </button>
     <button type="button" onclick={onCancel} disabled={submitting}>
-      Cancel
+      {t('common.cancel')}
     </button>
   </div>
 </form>
