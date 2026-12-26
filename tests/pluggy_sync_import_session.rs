@@ -11,7 +11,7 @@ use monip::account::{Account, AccountKind, AccountStore};
 use monip::error::StoreError;
 use monip::pluggy::PluggyCredentials;
 use monip::sqlite::SqliteStore;
-use monip::sync::{ImportSession, ImportStore, PluggySync, SyncError, SyncReport};
+use monip::sync::{ImportSession, ImportStore, PluggyBalance, PluggySync, SyncError, SyncReport};
 use monip::transaction::{NewTransaction, Transaction, TransactionStore};
 
 async fn memory_store_with_wallet() -> (Arc<SqliteStore>, Account) {
@@ -76,6 +76,10 @@ impl ImportStore for CountingStore {
             list_calls: self.list_calls.clone(),
         }))
     }
+
+    async fn pluggy_balances(&self) -> Result<Vec<PluggyBalance>, StoreError> {
+        self.inner.pluggy_balances().await
+    }
 }
 
 struct CountingSession {
@@ -130,6 +134,22 @@ impl ImportSession for CountingSession {
             .get_imported_transaction(source, external_id)
             .await
     }
+    async fn set_pluggy_balance(
+        &mut self,
+        wallet_account_id: i64,
+        pluggy_account_id: &str,
+        balance_cents: i64,
+        updated_at: &str,
+    ) -> Result<(), StoreError> {
+        self.inner
+            .set_pluggy_balance(
+                wallet_account_id,
+                pluggy_account_id,
+                balance_cents,
+                updated_at,
+            )
+            .await
+    }
     async fn commit(self: Box<Self>) -> Result<(), StoreError> {
         self.inner.commit().await
     }
@@ -173,6 +193,10 @@ impl ImportStore for FailingStore {
             imports: self.imports.clone(),
             fail_on: self.fail_on,
         }))
+    }
+
+    async fn pluggy_balances(&self) -> Result<Vec<PluggyBalance>, StoreError> {
+        self.inner.pluggy_balances().await
     }
 }
 
@@ -230,6 +254,22 @@ impl ImportSession for FailingSession {
     ) -> Result<Option<Transaction>, StoreError> {
         self.inner
             .get_imported_transaction(source, external_id)
+            .await
+    }
+    async fn set_pluggy_balance(
+        &mut self,
+        wallet_account_id: i64,
+        pluggy_account_id: &str,
+        balance_cents: i64,
+        updated_at: &str,
+    ) -> Result<(), StoreError> {
+        self.inner
+            .set_pluggy_balance(
+                wallet_account_id,
+                pluggy_account_id,
+                balance_cents,
+                updated_at,
+            )
             .await
     }
     async fn commit(self: Box<Self>) -> Result<(), StoreError> {

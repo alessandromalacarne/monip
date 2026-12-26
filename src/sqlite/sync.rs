@@ -10,7 +10,7 @@ use super::transactions::{
 };
 use crate::account::{Account, AccountKind};
 use crate::error::StoreError;
-use crate::sync::{ImportSession, ImportStore};
+use crate::sync::{ImportSession, ImportStore, PluggyBalance};
 use crate::transaction::{NewTransaction, Transaction as LedgerTransaction};
 
 struct SqliteImportSession<'c> {
@@ -64,6 +64,29 @@ impl ImportSession for SqliteImportSession<'_> {
         get_imported_on(&mut self.tx, source, external_id).await
     }
 
+    async fn set_pluggy_balance(
+        &mut self,
+        wallet_account_id: i64,
+        pluggy_account_id: &str,
+        balance_cents: i64,
+        updated_at: &str,
+    ) -> Result<(), StoreError> {
+        sqlx::query(
+            "INSERT INTO pluggy_balances (wallet_account_id, pluggy_account_id, balance_cents, updated_at) \
+             VALUES (?, ?, ?, ?) \
+             ON CONFLICT(wallet_account_id, pluggy_account_id) DO UPDATE SET \
+             balance_cents = excluded.balance_cents, updated_at = excluded.updated_at",
+        )
+        .bind(wallet_account_id)
+        .bind(pluggy_account_id)
+        .bind(balance_cents)
+        .bind(updated_at)
+        .execute(&mut *self.tx)
+        .await
+        .map_err(map_db)?;
+        Ok(())
+    }
+
     async fn commit(self: Box<Self>) -> Result<(), StoreError> {
         let session = *self;
         session.tx.commit().await.map_err(map_db)
@@ -86,5 +109,26 @@ impl ImportStore for SqliteStore {
             .await
             .map_err(map_db)?;
         Ok(Box::new(SqliteImportSession { tx }))
+    }
+
+    async fn pluggy_balances(&self) -> Result<Vec<PluggyBalance>, StoreError> {
+        let rows = sqlx::query(
+            "SELECT wallet_account_id, pluggy_account_id, balance_cents, updated_at \
+             FROM pluggy_balances ORDER BY wallet_account_id, pluggy_account_id",
+        )
+        .fetch_all(&self.pool)
+        .await
+        .map_err(map_db)?;
+        rows.iter()
+            .map(|row| {
+                use sqlx::Row;
+                Ok(PluggyBalance {
+                    wallet_account_id: row.try_get("wallet_account_id").map_err(map_db)?,
+                    pluggy_account_id: row.try_get("pluggy_account_id").map_err(map_db)?,
+                    balance_cents: row.try_get("balance_cents").map_err(map_db)?,
+                    updated_at: row.try_get("updated_at").map_err(map_db)?,
+                })
+            })
+            .collect()
     }
 }

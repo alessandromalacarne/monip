@@ -61,16 +61,35 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let transactions = table_columns(pool, "transactions").await?;
     let legs = table_columns(pool, "legs").await?;
     let accounts = table_columns(pool, "accounts").await?;
-    let shape_ok = transactions.iter().any(|c| c == "category_id")
-        && transactions.iter().any(|c| c == "source")
-        && transactions.iter().any(|c| c == "external_id")
-        && !legs.iter().any(|c| c == "category_id")
-        && accounts.iter().any(|c| c == "parent_account_id");
-    if shape_ok {
+    let pluggy_balances = table_columns(pool, "pluggy_balances").await?;
+    if has_supported_shape(&transactions, &legs, &accounts, &pluggy_balances) {
         Ok(())
     } else {
         Err(unsupported_format())
     }
+}
+
+fn has_supported_shape(
+    transactions: &[String],
+    legs: &[String],
+    accounts: &[String],
+    pluggy_balances: &[String],
+) -> bool {
+    use std::collections::HashSet;
+    fn column_set(columns: &[String]) -> HashSet<&str> {
+        columns.iter().map(String::as_str).collect()
+    }
+    let transactions = column_set(transactions);
+    let legs = column_set(legs);
+    let accounts = column_set(accounts);
+    let pluggy_balances = column_set(pluggy_balances);
+    transactions.is_superset(
+        &["category_id", "source", "external_id"]
+            .into_iter()
+            .collect(),
+    ) && !legs.contains("category_id")
+        && accounts.contains("parent_account_id")
+        && pluggy_balances.contains("balance_cents")
 }
 
 async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, sqlx::Error> {

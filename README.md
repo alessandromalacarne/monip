@@ -188,12 +188,15 @@ connector, e.g. Mercado Pago's `Dinheiro reservado <bucket>` lands on a
 `savings` account named `<bucket>` inside the synced wallet, and
 `Pix enviado <name>` / `Pagamento <merchant>` on an external account),
 then the structured Pluggy counterparty (`paymentData` payer/receiver,
-or merchant). Rows matching neither are skipped and counted, not
-imported. Every skipped row is also listed in `skipped`
+or merchant). Posted rows matching neither — including savings rows
+whose amount sign contradicts the description — import against a
+`Pluggy suspense` external account instead of being dropped, so the
+wallet balance keeps every posted row; reclassify them by editing the
+transaction afterwards. Every skipped row is also listed in `skipped`
 with its Pluggy id, date, description, amount (when it converts to cents),
 counterparty if derivable, and a `reason` (`pending`, `unknown_status`,
-`unsupported_amount`, `invalid_date`, `no_counterparty`, `name_collision`,
-or `sign_mismatch`); the `skipped_*` counters are the per-reason totals of
+`unsupported_amount`, `invalid_date`, or `name_collision`); the
+`skipped_*` counters are the per-reason totals of
 that list. The list is returned only with that sync's response — it is
 not stored. A savings name that an existing account that is not a savings
 bucket of the synced wallet already uses is likewise skipped and counted,
@@ -207,6 +210,21 @@ syncs. Credit-card accounts are listed by
 same window is safe: duplicates are detected by Pluggy's `providerId`
 (Open Finance) or transaction id and counted, not re-created. Categories
 are never assigned by sync; tag the transaction manually afterwards.
+
+Anchoring to the bank's own balance: every sync persists the Pluggy
+balance it reported (`GET /api/pluggy/balances`), and the first sync of
+a wallet with no prior transactions posts the implied opening
+(Pluggy balance minus the imported wallet sum, against the
+`Opening balance` equity account) inside the same import — the manual
+`POST /api/pluggy/opening-balance` remains for wallets that already had
+activity. Pluggy reports no per-bucket balance, so savings buckets are
+anchored manually: `POST /api/pluggy/savings-adjustments`
+`{wallet_account_id, date?, balances: [{account_id, balance_cents}]}`
+posts one equity-backed adjustment per bucket whose computed balance
+differs from the balance the bank app shows, and is a no-op when a
+bucket already ties out. Bucket yield credited inside the bank and
+bucket renames/merges move no wallet row, so they surface only through
+these adjustments.
 
 Errors are JSON `{"error": "..."}` with status `401` (unauthorized),
 `404`, `409` (conflict), `422` (validation), or `500`.

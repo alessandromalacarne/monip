@@ -15,7 +15,7 @@ mod opening;
 mod rules;
 
 pub use http::router;
-pub use opening::OpeningBalanceReport;
+pub use opening::{OpeningBalanceReport, SavingsAdjustment, SavingsAdjustmentReport};
 
 use mapping::{
     amount_to_cents, clean_text, description_for, external_id, pluggy_date, supported_amount_cents,
@@ -24,6 +24,11 @@ use rules::{ImportTarget, import_target, target_name};
 
 const SOURCE: &str = "pluggy";
 const DEFAULT_WINDOW_DAYS: i64 = 90;
+/// External account every posted row that cannot be classified to a real
+/// counterparty or savings bucket imports against, so wallet movements
+/// are never dropped from the ledger (the wallet balance then absorbs
+/// them transparently instead of hiding them in the opening plug).
+const SUSPENSE_ACCOUNT_NAME: &str = "Pluggy suspense";
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {
@@ -123,6 +128,18 @@ enum ExternalLookup {
     Collision(NameCollision),
 }
 
+/// The last Pluggy-reported balance persisted for one
+/// (Monip wallet, Pluggy account) pair at sync time. Unlike
+/// `SyncReport.pluggy_balance_cents`, this survives the sync response so
+/// later drift can be measured against the bank's own number.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluggyBalance {
+    pub wallet_account_id: i64,
+    pub pluggy_account_id: String,
+    pub balance_cents: i64,
+    pub updated_at: String,
+}
+
 /// Store that can run one whole Pluggy import in a single transaction:
 /// `begin_import` opens the transaction, and dropping the session without
 /// committing rolls everything it did back. Implementations must run every
@@ -130,6 +147,7 @@ enum ExternalLookup {
 #[async_trait]
 pub trait ImportStore: Send + Sync {
     async fn begin_import(&self) -> Result<Box<dyn ImportSession>, StoreError>;
+    async fn pluggy_balances(&self) -> Result<Vec<PluggyBalance>, StoreError>;
 }
 
 /// One in-flight import transaction. See [`ImportStore`].
@@ -159,6 +177,13 @@ pub trait ImportSession: Send {
         source: &str,
         external_id: &str,
     ) -> Result<Option<Transaction>, StoreError>;
+    async fn set_pluggy_balance(
+        &mut self,
+        wallet_account_id: i64,
+        pluggy_account_id: &str,
+        balance_cents: i64,
+        updated_at: &str,
+    ) -> Result<(), StoreError>;
     async fn commit(self: Box<Self>) -> Result<(), StoreError>;
 }
 
@@ -274,29 +299,65 @@ impl PluggySync {
         // failure anywhere drops the session and imports nothing. The
         // Pluggy fetch stays outside so the write lock is held only for
         // the import loop.
-        let mut session = self.store.begin_import().await?;
-        self.wallet_account(&mut *session, wallet_account_id)
-            .await?;
-
-        let mut externals = ExternalAccounts::load(&mut *session).await?;
+        let (mut session, first_sync) = self.begin_import_session(wallet_account_id).await?;
 
         let mut report = SyncReport::default();
-        for tx in &fetched {
-            self.import_one(
-                &mut report,
-                &mut *session,
-                &mut externals,
-                wallet_account_id,
-                tx,
-            )
+        self.import_fetched(&mut *session, wallet_account_id, &fetched, &mut report)
             .await?;
-        }
         report.pluggy_balance_cents = pluggy_balance_cents;
+        self.anchor_after_import(
+            &mut *session,
+            wallet_account_id,
+            pluggy_account_id,
+            pluggy_balance_cents,
+            first_sync,
+        )
+        .await?;
         report.wallet_balance_cents = session.account_balance(wallet_account_id).await?;
         report.implied_opening_cents = pluggy_balance_cents
             .and_then(|balance| balance.checked_sub(report.wallet_balance_cents));
         session.commit().await?;
         Ok(report)
+    }
+
+    /// Opens the single import transaction for a sync and validates the
+    /// wallet inside it. `first_sync` is true when the wallet has no
+    /// transactions yet: its opening balance is then derived from this
+    /// import (see `anchor_after_import`) instead of waiting for a
+    /// manual confirmation posting.
+    async fn begin_import_session(
+        &self,
+        wallet_account_id: i64,
+    ) -> Result<(Box<dyn ImportSession>, bool), SyncError> {
+        let mut session = self.store.begin_import().await?;
+        self.wallet_account(&mut *session, wallet_account_id)
+            .await?;
+        let first_sync = session
+            .earliest_transaction_date(wallet_account_id)
+            .await?
+            .is_none();
+        Ok((session, first_sync))
+    }
+
+    /// Imports every fetched row on the session, snapshotting account
+    /// names once for the whole loop.
+    async fn import_fetched(
+        &self,
+        session: &mut dyn ImportSession,
+        wallet_account_id: i64,
+        fetched: &[PluggyTransaction],
+        report: &mut SyncReport,
+    ) -> Result<(), SyncError> {
+        let mut externals = ExternalAccounts::load(session).await?;
+        for tx in fetched {
+            self.import_one(report, session, &mut externals, wallet_account_id, tx)
+                .await?;
+        }
+        Ok(())
+    }
+
+    pub async fn list_pluggy_balances(&self) -> Result<Vec<PluggyBalance>, SyncError> {
+        Ok(self.store.pluggy_balances().await?)
     }
 
     async fn wallet_account(
@@ -406,16 +467,14 @@ fn classify(
         record_skip(report, tx, SkippedReason::InvalidDate);
         return None;
     };
+    // Posted rows that resolve to no counterparty/bucket (and savings
+    // rows whose amount sign contradicts the description) still move
+    // wallet money: import them against the suspense external account
+    // instead of dropping them, mirroring how bank-sync importers keep
+    // every posted row and let the user reclassify afterwards.
     let target = match import_target(tx) {
         Ok(Some(target)) => target,
-        Ok(None) => {
-            record_skip(report, tx, SkippedReason::NoCounterparty);
-            return None;
-        }
-        Err(()) => {
-            record_skip(report, tx, SkippedReason::SignMismatch);
-            return None;
-        }
+        Ok(None) | Err(()) => ImportTarget::External(SUSPENSE_ACCOUNT_NAME.to_string()),
     };
     Some((amount_cents, date, target))
 }

@@ -1,12 +1,15 @@
 use std::sync::Arc;
 
 use axum::extract::State;
-use axum::routing::post;
+use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{Duration, NaiveDate};
 use serde::Deserialize;
 
-use super::{DEFAULT_WINDOW_DAYS, OpeningBalanceReport, PluggySync, SyncError, SyncReport};
+use super::{
+    DEFAULT_WINDOW_DAYS, OpeningBalanceReport, PluggyBalance, PluggySync, SavingsAdjustmentReport,
+    SyncError, SyncReport,
+};
 use crate::api::ApiJson;
 use crate::error::AppError;
 use crate::pluggy::{PluggyAccount, PluggyCredentials};
@@ -17,6 +20,11 @@ pub fn router(sync: Option<Arc<PluggySync>>) -> Router {
         .route("/pluggy/accounts", post(list_accounts))
         .route("/pluggy/sync", post(sync_transactions))
         .route("/pluggy/opening-balance", post(post_opening_balance))
+        .route("/pluggy/balances", get(list_pluggy_balances))
+        .route(
+            "/pluggy/savings-adjustments",
+            post(post_savings_adjustments),
+        )
         .with_state(sync)
 }
 
@@ -128,6 +136,52 @@ async fn post_opening_balance(
             &pluggy_account_id,
             payload.amount_cents,
         )
+        .await
+        .map_err(map_sync_error)?;
+    Ok(Json(report))
+}
+
+/// The last Pluggy-reported balance per wallet, persisted at sync time.
+async fn list_pluggy_balances(
+    State(sync): State<Option<Arc<PluggySync>>>,
+) -> Result<Json<Vec<PluggyBalance>>, AppError> {
+    let sync = configured(sync)?;
+    Ok(Json(
+        sync.list_pluggy_balances().await.map_err(map_sync_error)?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavingsBalancePayload {
+    account_id: i64,
+    balance_cents: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SavingsAdjustmentsPayload {
+    wallet_account_id: i64,
+    #[serde(default)]
+    date: Option<String>,
+    balances: Vec<SavingsBalancePayload>,
+}
+
+/// Anchors savings buckets to the balances the bank app currently shows
+/// (which Pluggy does not report per bucket): posts one equity-backed
+/// adjustment per bucket that differs. No upstream call is made.
+async fn post_savings_adjustments(
+    State(sync): State<Option<Arc<PluggySync>>>,
+    ApiJson(payload): ApiJson<SavingsAdjustmentsPayload>,
+) -> Result<Json<SavingsAdjustmentReport>, AppError> {
+    let sync = configured(sync)?;
+    let balances: Vec<(i64, i64)> = payload
+        .balances
+        .iter()
+        .map(|balance| (balance.account_id, balance.balance_cents))
+        .collect();
+    let report = sync
+        .post_savings_adjustments(payload.wallet_account_id, payload.date, &balances)
         .await
         .map_err(map_sync_error)?;
     Ok(Json(report))

@@ -4,6 +4,7 @@ mod common;
 
 use axum::http::{Method, StatusCode};
 use common::pluggy::{Api, FakePluggy, MP_ACCOUNT, fake_pluggy};
+use serde_json::json;
 
 fn fake_with_balance(balance: f64) -> FakePluggy {
     let mut fake = fake_pluggy();
@@ -11,13 +12,16 @@ fn fake_with_balance(balance: f64) -> FakePluggy {
     fake
 }
 
-/// The sync report carries Pluggy's balance and the implied opening
-/// (Pluggy balance minus the wallet's Monip balance after import), but
-/// posting that opening is a separate, explicit step: sync must not
-/// invent the number on its own.
+/// On the first sync of a wallet with no prior transactions, sync
+/// derives the implied opening (Pluggy balance minus the wallet balance
+/// the imported rows produce) and posts it in the same import
+/// transaction, so the wallet ties to Pluggy immediately. Later syncs
+/// never re-post it; the manual endpoint stays as the path for wallets
+/// that already had activity before their first sync.
 #[tokio::test]
-async fn sync_reports_implied_opening_without_posting_it() {
-    // fake_pluggy imports +100.00 and -25.90 onto the wallet: 7410¢.
+async fn first_sync_auto_posts_implied_opening_balance() {
+    // fake_pluggy imports +100.00, -25.90 and a -5.00 suspense row onto
+    // the wallet: 6910¢. Opening bridges to the R$ 200.00 balance.
     let api = Api::new(Some(fake_with_balance(200.00))).await;
     let wallet_id = api.wallet().await;
 
@@ -25,14 +29,13 @@ async fn sync_reports_implied_opening_without_posting_it() {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
     assert_eq!(body["pluggy_balance_cents"], 20000);
-    assert_eq!(body["wallet_balance_cents"], 7410);
-    assert_eq!(body["implied_opening_cents"], 12590);
+    assert_eq!(body["wallet_balance_cents"], 20000);
+    assert_eq!(body["implied_opening_cents"], 0);
 
-    // Nothing was posted: only the two imported transactions exist and
-    // no equity account was created.
+    // The opening was posted: 3 imported transactions + 1 opening.
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(txs.unwrap().as_array().unwrap().len(), 2);
+    assert_eq!(txs.unwrap().as_array().unwrap().len(), 3 + 1);
     let (status, accounts) = api.send(Method::GET, "/api/accounts", None).await;
     assert_eq!(status, StatusCode::OK);
     let accounts = accounts.unwrap();
@@ -42,12 +45,42 @@ async fn sync_reports_implied_opening_without_posting_it() {
         .iter()
         .map(|a| a["kind"].as_str().unwrap())
         .collect();
-    assert!(!kinds.contains(&"equity"), "{kinds:?}");
+    assert!(kinds.contains(&"equity"), "{kinds:?}");
 }
 
+/// Syncs a wallet that already had manual activity before its first
+/// sync, so the first-sync auto-opening does not fire and the manual
+/// opening endpoint remains the path under test. Wallet sum after sync:
+/// seed -1000, imported +10000/-2590/-500 = 5910 cents, so the manual
+/// opening that ties to the R$ 200.00 Pluggy balance is 14090.
 async fn synced_api() -> (Api, i64) {
     let api = Api::new(Some(fake_with_balance(200.00))).await;
     let wallet_id = api.wallet().await;
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/accounts",
+            Some(json!({ "name": "Seed counterparty", "kind": "external" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+    let external_id = body.unwrap()["id"].as_i64().unwrap();
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/transactions",
+            Some(json!({
+                "date": "2026-01-10",
+                "description": "Seed entry",
+                "category_id": null,
+                "legs": [
+                    { "account_id": wallet_id, "amount_cents": -1000 },
+                    { "account_id": external_id, "amount_cents": 1000 },
+                ],
+            })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
     let (status, _) = api.sync(wallet_id, MP_ACCOUNT).await;
     assert_eq!(status, StatusCode::OK);
     (api, wallet_id)
@@ -67,7 +100,7 @@ fn leg_amount(legs: &serde_json::Value, account_id: i64) -> i64 {
 async fn opening_balance_posts_once_against_equity_before_first_transaction() {
     let (api, wallet_id) = synced_api().await;
 
-    let (status, body) = api.opening_balance(wallet_id, MP_ACCOUNT, 12590).await;
+    let (status, body) = api.opening_balance(wallet_id, MP_ACCOUNT, 14090).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
     assert_eq!(body["already_posted"], false);
@@ -76,7 +109,7 @@ async fn opening_balance_posts_once_against_equity_before_first_transaction() {
     assert_eq!(tx["date"], "2026-01-09");
     assert_eq!(tx["description"], "Pluggy opening balance");
     let legs = &tx["legs"];
-    assert_eq!(leg_amount(legs, wallet_id), 12590);
+    assert_eq!(leg_amount(legs, wallet_id), 14090);
 
     let (status, accounts) = api.send(Method::GET, "/api/accounts", None).await;
     assert_eq!(status, StatusCode::OK);
@@ -87,7 +120,7 @@ async fn opening_balance_posts_once_against_equity_before_first_transaction() {
         .iter()
         .find(|a| a["kind"] == "equity")
         .expect("equity account");
-    assert_eq!(leg_amount(legs, equity["id"].as_i64().unwrap()), -12590);
+    assert_eq!(leg_amount(legs, equity["id"].as_i64().unwrap()), -14090);
 
     // Wallet now reconciles with Pluggy's balance, and equity does not
     // count toward net worth.
@@ -109,13 +142,13 @@ async fn opening_balance_posts_once_against_equity_before_first_transaction() {
 #[tokio::test]
 async fn opening_balance_replay_is_idempotent_and_changed_amount_is_refused() {
     let (api, wallet_id) = synced_api().await;
-    let (status, _) = api.opening_balance(wallet_id, MP_ACCOUNT, 12590).await;
+    let (status, _) = api.opening_balance(wallet_id, MP_ACCOUNT, 14090).await;
     assert_eq!(status, StatusCode::OK);
 
     // Posting again returns the original entry; a different amount is
     // refused: the opening is a confirmed historical fact, not a plug
     // that moves.
-    let (status, body) = api.opening_balance(wallet_id, MP_ACCOUNT, 12590).await;
+    let (status, body) = api.opening_balance(wallet_id, MP_ACCOUNT, 14090).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     assert_eq!(body.unwrap()["already_posted"], true);
 
@@ -124,7 +157,7 @@ async fn opening_balance_replay_is_idempotent_and_changed_amount_is_refused() {
 
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(txs.unwrap().as_array().unwrap().len(), 3);
+    assert_eq!(txs.unwrap().as_array().unwrap().len(), 5);
 }
 
 #[tokio::test]
