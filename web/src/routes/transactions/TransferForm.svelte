@@ -1,7 +1,9 @@
 <script lang="ts">
   import { todayIso } from '../../lib/date';
+  import { errorMessage } from '../../lib/errors';
   import { t } from '../../lib/i18n/locale.svelte';
   import { centsToDecimalInput, parseToCents } from '../../lib/money';
+  import { buildTransferTransaction } from '../../lib/transactions';
   import type {
     Account,
     Category,
@@ -64,22 +66,21 @@
     submitting = true;
     error = null;
     try {
-      await onSubmit({
-        date,
-        description:
-          description.trim() ||
-          toAccount?.name ||
-          t('common.defaultTransferDescription'),
-        category_id: categoryId === '' ? null : categoryId,
-        legs: [
-          { account_id: fromId, amount_cents: -amountCents },
-          { account_id: toId, amount_cents: amountCents },
-        ],
-      });
+      await onSubmit(
+        buildTransferTransaction({
+          date,
+          description,
+          toName: toAccount?.name,
+          categoryId,
+          fromId,
+          toId,
+          amountCents,
+          fallbackDescription: t('common.defaultTransferDescription'),
+        }),
+      );
     } catch (err) {
       submitting = false;
-      error =
-        err instanceof Error ? err.message : t('common.saveTransactionError');
+      error = errorMessage(err, t('common.saveTransactionError'));
     }
   }
 </script>
