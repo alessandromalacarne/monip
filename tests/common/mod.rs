@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use monip::account::AccountStore;
@@ -48,6 +48,18 @@ impl Api {
         Self { app: router(state) }
     }
 
+    async fn execute(&self, request: Request<Body>) -> (StatusCode, Bytes) {
+        let response = self.app.clone().oneshot(request).await.expect("response");
+        let status = response.status();
+        let bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("collect body")
+            .to_bytes();
+        (status, bytes)
+    }
+
     pub async fn send(
         &self,
         method: Method,
@@ -66,19 +78,7 @@ impl Api {
             }
             None => Body::empty(),
         };
-        let response = self
-            .app
-            .clone()
-            .oneshot(builder.body(body).expect("request"))
-            .await
-            .expect("response");
-        let status = response.status();
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .expect("collect body")
-            .to_bytes();
+        let (status, bytes) = self.execute(builder.body(body).expect("request")).await;
         let value = if bytes.is_empty() {
             None
         } else {
@@ -88,25 +88,12 @@ impl Api {
     }
 
     pub async fn get_raw(&self, uri: &str) -> (StatusCode, String) {
-        let response = self
-            .app
-            .clone()
-            .oneshot(
-                Request::builder()
-                    .method(Method::GET)
-                    .uri(uri)
-                    .body(Body::empty())
-                    .expect("request"),
-            )
-            .await
-            .expect("response");
-        let status = response.status();
-        let bytes = response
-            .into_body()
-            .collect()
-            .await
-            .expect("collect body")
-            .to_bytes();
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        let (status, bytes) = self.execute(request).await;
         (
             status,
             String::from_utf8(bytes.to_vec()).expect("utf8 body"),
