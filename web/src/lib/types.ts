@@ -100,7 +100,7 @@ export interface SyncPayload {
 export interface NameCollision {
   name: string;
   account_id: number;
-  kind: string;
+  kind: AccountKind;
 }
 
 export type SkippedReason =
