@@ -6,6 +6,7 @@
     MAX_DIGIT_ENTRY_CENTS,
   } from '../../lib/digitEntry';
   import { centsToDecimalInput, formatCents } from '../../lib/money';
+  import { t } from '../../lib/i18n/locale.svelte';
   import type { Account, Category, NewTransaction } from '../../lib/types';
 
   interface Props {
@@ -174,7 +175,10 @@
     try {
       const saved = await onSubmit({
         date,
-        description: description.trim() || toAccount?.name || 'Transfer',
+        description:
+          description.trim() ||
+          toAccount?.name ||
+          t('common.defaultTransferDescription'),
         category_id: categoryId === '' ? null : categoryId,
         legs: [
           { account_id: fromId, amount_cents: -cents },
@@ -185,7 +189,8 @@
       // the failure itself (401 redirect in flight); stay on Details.
       if (saved) step = 'approved';
     } catch (err) {
-      error = err instanceof Error ? err.message : 'Could not save transaction';
+      error =
+        err instanceof Error ? err.message : t('common.saveTransactionError');
     } finally {
       submitting = false;
     }
@@ -236,15 +241,15 @@
 
 <svelte:window onkeydown={onWindowKeydown} />
 
-<section class="operation-screen" aria-label="Operation">
+<section class="operation-screen" aria-label={t('operation.heading')}>
   <div class="screen-inner">
     <div class="screen-top">
       <span class="brand">
         <span class="logo-badge" aria-hidden="true">m</span>
-        <span>Operation</span>
+        <span>{t('operation.heading')}</span>
       </span>
-      <a class="exit" href="/" aria-label="Exit">
-        <span aria-hidden="true">Esc · </span>Exit
+      <a class="exit" href="/" aria-label={t('operation.exit')}>
+        <span aria-hidden="true">Esc · </span>{t('operation.exit')}
       </a>
     </div>
 
@@ -257,20 +262,24 @@
 
     {#if step === 'amount'}
       <div class="step">
-        <p class="step-count">Step 1 of 4 · Amount</p>
-        <h2>Amount</h2>
-        <p class="step-desc">Enter transfer amount</p>
+        <p class="step-count">
+          {t('operation.stepOf', { step: 1, name: t('common.amount') })}
+        </p>
+        <h2>{t('common.amount')}</h2>
+        <p class="step-desc">{t('operation.description')}</p>
         <label class="amount-label">
-          <span class="visually-hidden">Amount</span>
+          <span class="visually-hidden">{t('common.amount')}</span>
           <span class="amount-well">
-            <span class="amount-prefix" aria-hidden="true">R$</span>
+            <span class="amount-prefix" aria-hidden="true">
+              {t('operation.currencyPrefix')}
+            </span>
             <input
               class="amount-input"
               type="text"
               inputmode="numeric"
               autocomplete="off"
-              aria-label="Amount"
-              placeholder="0,00"
+              aria-label={t('common.amount')}
+              placeholder={t('common.amountPlaceholder')}
               value={centsToDecimalInput(cents)}
               oninput={onAmountInput}
               bind:this={amountInput}
@@ -278,16 +287,15 @@
           </span>
         </label>
         <p class="hint">
-          Type the amount — digits build the cents (1250 → R$ 12,50) — then
-          press Enter or Continue.
+          {t('operation.amountHint', { example: formatCents(1250) })}
         </p>
         <div class="key-hints" aria-hidden="true">
-          <span><kbd>0–9</kbd> cents</span>
-          <span><kbd>⌫</kbd> undo</span>
-          <span><kbd>Enter</kbd> continue</span>
-          <span><kbd>Esc</kbd> clear</span>
+          <span><kbd>0–9</kbd> {t('operation.hintCents')}</span>
+          <span><kbd>⌫</kbd> {t('operation.hintUndo')}</span>
+          <span><kbd>Enter</kbd> {t('operation.hintContinue')}</span>
+          <span><kbd>Esc</kbd> {t('operation.hintClear')}</span>
         </div>
-        <div class="keypad" aria-label="Amount keypad">
+        <div class="keypad" aria-label={t('operation.keypadLabel')}>
           {#each [1, 2, 3, 4, 5, 6, 7, 8, 9] as digit (digit)}
             <button
               type="button"
@@ -326,17 +334,19 @@
       </div>
     {:else if step === 'from'}
       <div class="step">
-        <p class="step-count">Step 2 of 4 · From</p>
-        <h2>From</h2>
+        <p class="step-count">
+          {t('operation.stepOf', { step: 2, name: t('common.from') })}
+        </p>
+        <h2>{t('common.from')}</h2>
         <p class="hint">
-          {formatCents(cents)} · tap an account or search by name
+          {t('operation.fromHint', { amount: formatCents(cents) })}
         </p>
         <label class="account-search">
-          <span class="visually-hidden">Search accounts</span>
+          <span class="visually-hidden">{t('operation.searchAccounts')}</span>
           <input
             type="search"
-            aria-label="Search accounts"
-            placeholder="Search by name"
+            aria-label={t('operation.searchAccounts')}
+            placeholder={t('operation.searchByName')}
             autocomplete="off"
             bind:value={accountQuery}
             bind:this={accountSearchInput}
@@ -344,7 +354,7 @@
           />
         </label>
         {#if visibleFromAccounts.length === 0}
-          <p class="hint">No accounts match your search.</p>
+          <p class="hint">{t('operation.noAccountsMatch')}</p>
         {/if}
         <div class="account-list">
           {#each visibleFromAccounts as account (account.id)}
@@ -355,25 +365,29 @@
               disabled={submitting}
             >
               <span class="account-name">{account.name}</span>
-              <span class="account-kind">{account.kind}</span>
+              <span class="account-kind">{t(`kind.${account.kind}`)}</span>
             </button>
           {/each}
         </div>
       </div>
     {:else if step === 'to'}
       <div class="step">
-        <p class="step-count">Step 3 of 4 · To</p>
-        <h2>To</h2>
+        <p class="step-count">
+          {t('operation.stepOf', { step: 3, name: t('common.to') })}
+        </p>
+        <h2>{t('common.to')}</h2>
         <p class="hint">
-          {formatCents(cents)} · {fromAccount?.name} → tap an account or search by
-          name
+          {t('operation.toHint', {
+            amount: formatCents(cents),
+            from: fromAccount?.name ?? '',
+          })}
         </p>
         <label class="account-search">
-          <span class="visually-hidden">Search accounts</span>
+          <span class="visually-hidden">{t('operation.searchAccounts')}</span>
           <input
             type="search"
-            aria-label="Search accounts"
-            placeholder="Search by name"
+            aria-label={t('operation.searchAccounts')}
+            placeholder={t('operation.searchByName')}
             autocomplete="off"
             bind:value={accountQuery}
             bind:this={accountSearchInput}
@@ -381,7 +395,7 @@
           />
         </label>
         {#if visibleToAccounts.length === 0}
-          <p class="hint">No accounts match your search.</p>
+          <p class="hint">{t('operation.noAccountsMatch')}</p>
         {/if}
         <div class="account-list">
           {#each visibleToAccounts as account (account.id)}
@@ -392,30 +406,32 @@
               disabled={submitting}
             >
               <span class="account-name">{account.name}</span>
-              <span class="account-kind">{account.kind}</span>
+              <span class="account-kind">{t(`kind.${account.kind}`)}</span>
             </button>
           {/each}
         </div>
       </div>
     {:else if step === 'details'}
       <div class="step">
-        <p class="step-count">Step 4 of 4 · Details</p>
-        <h2>Details</h2>
+        <p class="step-count">
+          {t('operation.stepOf', { step: 4, name: t('common.details') })}
+        </p>
+        <h2>{t('common.details')}</h2>
         <p class="summary">
           {formatCents(cents)} · {fromAccount?.name} → {toAccount?.name}
         </p>
         <div class="details-fields">
           <label>
-            Description
+            {t('common.description')}
             <input
               type="text"
               bind:value={description}
-              placeholder={toAccount?.name ?? 'Description'}
+              placeholder={toAccount?.name ?? t('common.description')}
               disabled={submitting}
             />
           </label>
           <label>
-            Date
+            {t('common.date')}
             <input
               type="date"
               bind:value={date}
@@ -424,9 +440,9 @@
             />
           </label>
           <label>
-            Category
+            {t('common.category')}
             <select bind:value={categoryId} disabled={submitting}>
-              <option value="">None</option>
+              <option value="">{t('common.none')}</option>
               {#each categories as category (category.id)}
                 <option value={category.id}>{category.name}</option>
               {/each}
@@ -437,16 +453,14 @@
           <p class="screen-error" role="alert">{error}</p>
         {/if}
         <p class="hint">
-          {submitting
-            ? 'Processing…'
-            : 'Optional — press Enter or Confirm operation.'}
+          {submitting ? t('operation.processing') : t('operation.optionalHint')}
         </p>
       </div>
     {:else}
       <div class="step">
         <p class="approved-icon" aria-hidden="true">✓</p>
-        <p class="step-count">Completed</p>
-        <h2>Approved</h2>
+        <p class="step-count">{t('operation.completed')}</p>
+        <h2>{t('operation.approved')}</h2>
         <p class="approved-amount">{formatCents(cents)}</p>
         <p class="summary">{fromAccount?.name} → {toAccount?.name}</p>
         {#if description.trim()}
@@ -464,7 +478,7 @@
           onclick={clearAmount}
           disabled={cents === 0 || submitting}
         >
-          Clear
+          {t('operation.clear')}
         </button>
         <button
           type="button"
@@ -472,7 +486,7 @@
           onclick={() => void confirm()}
           disabled={cents === 0 || submitting}
         >
-          Continue
+          {t('operation.continue')}
         </button>
       {:else if step === 'from' || step === 'to' || step === 'details'}
         <button
@@ -481,7 +495,7 @@
           onclick={goBack}
           disabled={submitting}
         >
-          Back
+          {t('operation.back')}
         </button>
         {#if step === 'details'}
           <button
@@ -490,14 +504,18 @@
             onclick={() => void confirm()}
             disabled={submitting}
           >
-            {submitting ? 'Processing…' : 'Confirm operation'}
+            {submitting
+              ? t('operation.processing')
+              : t('operation.confirmOperation')}
           </button>
         {/if}
       {:else}
         <button type="button" class="action primary" onclick={reset}>
-          New operation
+          {t('operation.newOperation')}
         </button>
-        <a class="action secondary" href="/transactions">View transactions</a>
+        <a class="action secondary" href="/transactions">
+          {t('operation.viewTransactions')}
+        </a>
       {/if}
     </div>
   </div>

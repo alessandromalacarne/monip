@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import { api, ApiError } from '../../lib/api';
   import { clearToken } from '../../lib/token';
+  import { t } from '../../lib/i18n/locale.svelte';
   import type { Category } from '../../lib/types';
 
   let categories = $state<Category[]>([]);
@@ -31,8 +32,7 @@
       categories = await api.listCategories();
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error =
-          err instanceof Error ? err.message : 'Could not load categories';
+        error = err instanceof Error ? err.message : t('categories.loadError');
       }
     } finally {
       loading = false;
@@ -69,7 +69,7 @@
       submitting = false;
       if (!(await handleUnauthorized(err))) {
         actionError =
-          err instanceof Error ? err.message : 'Could not save category';
+          err instanceof Error ? err.message : t('categories.saveError');
       }
       return;
     }
@@ -86,7 +86,7 @@
       confirmDeleteId = null;
       if (!(await handleUnauthorized(err))) {
         actionError =
-          err instanceof Error ? err.message : 'Could not delete category';
+          err instanceof Error ? err.message : t('categories.deleteError');
       }
       return;
     }
@@ -97,31 +97,42 @@
 </script>
 
 <svelte:head>
-  <title>Monip — categories</title>
+  <title>{t('categories.title')}</title>
 </svelte:head>
 
-<h1 style="margin-bottom:4px">Categories</h1>
+<h1 style="margin-bottom:4px">{t('categories.heading')}</h1>
 <p class="muted" style="margin:0">
-  Delete clears a category from its transactions.
+  {t('categories.hint')}
 </p>
 
 {#if loading}
-  <p>Loading…</p>
+  <p>{t('common.loading')}</p>
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}
   <form class="card stack-form" onsubmit={submit}>
-    <h2>{editingId !== null ? 'Edit category' : 'New category'}</h2>
+    <h2>
+      {editingId !== null
+        ? t('categories.editCategory')
+        : t('categories.newCategory')}
+    </h2>
     <label>
-      Name
-      <input type="text" bind:value={name} placeholder="e.g. Food" required />
+      {t('common.name')}
+      <input
+        type="text"
+        bind:value={name}
+        placeholder={t('categories.namePlaceholder')}
+        required
+      />
     </label>
     <button type="submit" disabled={submitting || !name.trim()}>
-      {editingId !== null ? 'Save category' : 'Add category'}
+      {editingId !== null
+        ? t('categories.saveCategory')
+        : t('categories.addCategory')}
     </button>
     {#if editingId !== null}
       <button type="button" onclick={resetForm} disabled={submitting}>
-        Cancel
+        {t('common.cancel')}
       </button>
     {/if}
   </form>
@@ -131,12 +142,12 @@
   {/if}
 
   {#if categories.length === 0}
-    <p class="muted">No categories yet. Add your first category above.</p>
+    <p class="muted">{t('categories.empty')}</p>
   {:else}
     <div class="card flush">
       <table>
         <thead>
-          <tr><th>Category</th><th>Actions</th></tr>
+          <tr><th>{t('common.category')}</th><th>{t('common.actions')}</th></tr>
         </thead>
         <tbody>
           {#each categories as category (category.id)}
@@ -144,7 +155,7 @@
               <td>{category.name}</td>
               <td>
                 <button type="button" onclick={() => startEdit(category)}>
-                  Edit
+                  {t('common.edit')}
                 </button>
                 {#if confirmDeleteId === category.id}
                   <button
@@ -152,20 +163,20 @@
                     class="danger"
                     onclick={() => remove(category.id)}
                   >
-                    Confirm delete
+                    {t('common.confirmDelete')}
                   </button>
                   <button
                     type="button"
                     onclick={() => (confirmDeleteId = null)}
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                 {:else}
                   <button
                     type="button"
                     onclick={() => (confirmDeleteId = category.id)}
                   >
-                    Delete
+                    {t('common.delete')}
                   </button>
                 {/if}
               </td>

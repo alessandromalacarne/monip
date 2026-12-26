@@ -3,7 +3,8 @@
   import { onMount } from 'svelte';
   import { SvelteMap, SvelteSet } from 'svelte/reactivity';
   import { api, ApiError } from '../lib/api';
-  import { isoDate } from '../lib/date';
+  import { formatShortDay, isoDate } from '../lib/date';
+  import { t } from '../lib/i18n/locale.svelte';
   import { formatCents } from '../lib/money';
   import { clearToken } from '../lib/token';
   import type { AccountWithBalance, Dashboard } from '../lib/types';
@@ -30,7 +31,7 @@
         await goto('/login');
         return;
       }
-      error = err instanceof Error ? err.message : 'Could not load dashboard';
+      error = err instanceof Error ? err.message : t('dashboard.loadError');
     } finally {
       loading = false;
     }
@@ -93,41 +94,33 @@
     ),
   );
 
-  function shortDay(iso: string) {
-    return new Date(`${iso}T00:00:00`).toLocaleDateString('en-US', {
-      month: 'short',
-      day: 'numeric',
-    });
-  }
-
   function signed(cents: number) {
     return cents > 0 ? `+${formatCents(cents)}` : formatCents(cents);
   }
 </script>
 
 <svelte:head>
-  <title>Monip — dashboard</title>
+  <title>{t('dashboard.title')}</title>
 </svelte:head>
 
-<h1 class="visually-hidden">Dashboard</h1>
+<h1 class="visually-hidden">{t('nav.dashboard')}</h1>
 
 {#if loading}
-  <p>Loading…</p>
+  <p>{t('common.loading')}</p>
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else if dashboard}
   <section class="card">
     <div class="page-head">
       <h2 class="stat-label" style="margin:0">
-        Net worth · Wallet accounts only
+        {t('dashboard.netWorth')}
       </h2>
       <span class="badge b-wallet">
-        BRL · {walletAccounts.length}
-        {walletAccounts.length === 1 ? 'wallet' : 'wallets'}
+        {t('dashboard.walletBadge', { count: walletAccounts.length })}
       </span>
     </div>
     <p class="net-worth">{formatCents(dashboard.net_worth_cents)}</p>
-    <p class="muted">All-time balance</p>
+    <p class="muted">{t('dashboard.allTimeBalance')}</p>
     {#if positiveTotalCents > 0}
       <div class="comp-bar" aria-hidden="true">
         {#each positiveWallets as account, i (account.id)}
@@ -151,20 +144,22 @@
       </ul>
     {/if}
     <div class="flow-head">
-      <span class="stat-label" style="margin:0">Selected period flow</span>
-      <span class="muted">{shortDay(from)} – {shortDay(to)}</span>
+      <span class="stat-label" style="margin:0">
+        {t('dashboard.periodFlow')}
+      </span>
+      <span class="muted">{formatShortDay(from)} – {formatShortDay(to)}</span>
     </div>
     <div class="flow-stats">
       <div class="flow-stat">
-        <div class="stat-label">Inflow</div>
+        <div class="stat-label">{t('dashboard.inflow')}</div>
         <div class="flow-value pos">{signed(periodInflowCents)}</div>
       </div>
       <div class="flow-stat">
-        <div class="stat-label">Outflow</div>
+        <div class="stat-label">{t('dashboard.outflow')}</div>
         <div class="flow-value">{signed(-periodOutflowCents)}</div>
       </div>
       <div class="flow-stat">
-        <div class="stat-label">Net wallet impact</div>
+        <div class="stat-label">{t('dashboard.netWalletImpact')}</div>
         <div class="flow-value pos">
           {signed(periodInflowCents - periodOutflowCents)}
         </div>
@@ -174,20 +169,28 @@
 
   <section class="card flush">
     <div class="card-head">
-      <h2>Accounts</h2>
-      <a href="/accounts">Manage accounts →</a>
+      <h2>{t('dashboard.accountsHeading')}</h2>
+      <a href="/accounts">{t('dashboard.manageAccounts')}</a>
     </div>
     {#if dashboard.accounts.length === 0}
-      <p class="muted" style="padding:0 26px 18px">No accounts yet.</p>
+      <p class="muted" style="padding:0 26px 18px">
+        {t('dashboard.noAccounts')}
+      </p>
     {:else}
       <table>
         <thead>
-          <tr><th>Account</th><th>Kind</th><th class="num">Balance</th></tr>
+          <tr>
+            <th>{t('common.account')}</th><th>{t('common.kind')}</th><th
+              class="num"
+            >
+              {t('dashboard.balance')}
+            </th>
+          </tr>
         </thead>
         <tbody>
           {#if walletAccounts.length > 0}
             <tr class="group-sep">
-              <td colspan="3">Wallets · Included in net worth</td>
+              <td colspan="3">{t('dashboard.walletsGroup')}</td>
             </tr>
             {#each walletAccounts as account (account.id)}
               {@const savings = savingsByParent.get(account.id) ?? []}
@@ -199,9 +202,9 @@
                       type="button"
                       class="tree-toggle"
                       aria-expanded={expanded}
-                      aria-label="{expanded
-                        ? 'Hide'
-                        : 'Show'} savings for {account.name}"
+                      aria-label={expanded
+                        ? t('common.hideSavings', { name: account.name })
+                        : t('common.showSavings', { name: account.name })}
                       onclick={() => toggleWallet(account.id)}
                     >
                       <span class="tree-chevron" class:open={expanded}>›</span>
@@ -211,10 +214,14 @@
                   {/if}{account.name}{#if savings.length > 0}<span
                       class="tree-count"
                     >
-                      · {savings.length} savings
+                      {t('common.savingsCount', { count: savings.length })}
                     </span>{/if}
                 </td>
-                <td><span class="badge b-wallet">{account.kind}</span></td>
+                <td>
+                  <span class="badge b-wallet">
+                    {t(`kind.${account.kind}`)}
+                  </span>
+                </td>
                 <td class="num">{formatCents(account.balance_cents)}</td>
               </tr>
               {#if expanded}
@@ -222,7 +229,9 @@
                   <tr class="tree-child">
                     <td>{account.name}</td>
                     <td>
-                      <span class="badge b-{account.kind}">{account.kind}</span>
+                      <span class="badge b-{account.kind}">
+                        {t(`kind.${account.kind}`)}
+                      </span>
                     </td>
                     <td class="num">{formatCents(account.balance_cents)}</td>
                   </tr>
@@ -231,12 +240,16 @@
             {/each}
           {/if}
           {#if otherAccounts.length > 0}
-            <tr class="group-sep"><td colspan="3">Equity & External</td></tr>
+            <tr class="group-sep">
+              <td colspan="3">{t('dashboard.otherGroup')}</td>
+            </tr>
             {#each otherAccounts as account (account.id)}
               <tr>
                 <td>{account.name}</td>
                 <td>
-                  <span class="badge b-{account.kind}">{account.kind}</span>
+                  <span class="badge b-{account.kind}">
+                    {t(`kind.${account.kind}`)}
+                  </span>
                 </td>
                 <td class="num">{formatCents(account.balance_cents)}</td>
               </tr>
@@ -248,7 +261,7 @@
   </section>
 
   <section class="card">
-    <h2 style="margin-top:0">Category totals</h2>
+    <h2 style="margin-top:0">{t('dashboard.categoryTotals')}</h2>
     <form
       onsubmit={(event) => {
         event.preventDefault();
@@ -256,22 +269,26 @@
       }}
     >
       <label>
-        From
+        {t('common.from')}
         <input type="date" bind:value={from} required />
       </label>
       <label>
-        To
+        {t('common.to')}
         <input type="date" bind:value={to} required />
       </label>
-      <button type="submit">Apply</button>
+      <button type="submit">{t('dashboard.apply')}</button>
     </form>
-    <p class="muted">Wallet impact for {from} to {to}.</p>
+    <p class="muted">{t('dashboard.walletImpactFor', { from, to })}</p>
     {#if dashboard.category_totals.length === 0}
-      <p class="muted">No category totals for this period.</p>
+      <p class="muted">{t('dashboard.noCategoryTotals')}</p>
     {:else}
       <table>
         <thead>
-          <tr><th>Category</th><th class="num">Amount</th></tr>
+          <tr>
+            <th>{t('common.category')}</th><th class="num">
+              {t('common.amount')}
+            </th>
+          </tr>
         </thead>
         <tbody>
           {#each dashboard.category_totals as total (total.category.id)}
