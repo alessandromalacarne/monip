@@ -7,9 +7,9 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::api::ApiJson;
+use crate::api::{ApiJson, deleted, found};
 use crate::error::{AppError, StoreError};
-use crate::validation::validate_date;
+use crate::validation::{normalize_name, validate_date};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Leg {
@@ -49,10 +49,7 @@ pub struct NewTransaction {
 impl NewTransaction {
     pub fn normalized(self) -> Result<Self, String> {
         let date = validate_date(&self.date)?;
-        let description = self.description.trim().to_string();
-        if description.is_empty() {
-            return Err("description must not be empty".to_string());
-        }
+        let description = normalize_name("description", &self.description)?;
         if self.legs.len() != 2 {
             return Err("a transaction must have exactly two legs".to_string());
         }
@@ -135,11 +132,10 @@ async fn get_transaction(
     State(transactions): State<Arc<dyn TransactionStore>>,
     Path(id): Path<i64>,
 ) -> Result<Json<Transaction>, AppError> {
-    transactions
-        .get_transaction(id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found(format!("transaction {id} not found")))
+    found(
+        transactions.get_transaction(id).await?,
+        format!("transaction {id} not found"),
+    )
 }
 
 async fn create_transaction(
@@ -157,22 +153,20 @@ async fn update_transaction(
     ApiJson(payload): ApiJson<NewTransaction>,
 ) -> Result<Json<Transaction>, AppError> {
     let new = payload.normalized().map_err(AppError::validation)?;
-    transactions
-        .update_transaction(id, new)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found(format!("transaction {id} not found")))
+    found(
+        transactions.update_transaction(id, new).await?,
+        format!("transaction {id} not found"),
+    )
 }
 
 async fn delete_transaction(
     State(transactions): State<Arc<dyn TransactionStore>>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, AppError> {
-    if transactions.delete_transaction(id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::not_found(format!("transaction {id} not found")))
-    }
+    deleted(
+        transactions.delete_transaction(id).await?,
+        format!("transaction {id} not found"),
+    )
 }
 
 #[cfg(test)]

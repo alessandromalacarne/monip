@@ -7,7 +7,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::api::ApiJson;
+use crate::api::{ApiJson, deleted, found};
 use crate::error::{AppError, StoreError};
 use crate::validation::normalize_name;
 
@@ -31,13 +31,9 @@ impl AccountKind {
     }
 
     pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "wallet" => Some(Self::Wallet),
-            "savings" => Some(Self::Savings),
-            "external" => Some(Self::External),
-            "equity" => Some(Self::Equity),
-            _ => None,
-        }
+        [Self::Wallet, Self::Savings, Self::External, Self::Equity]
+            .into_iter()
+            .find(|kind| kind.as_str() == value)
     }
 
     /// Owned money (a wallet or a savings bucket inside one) counts
@@ -134,11 +130,10 @@ async fn get_account(
     State(accounts): State<Arc<dyn AccountStore>>,
     Path(id): Path<i64>,
 ) -> Result<Json<Account>, AppError> {
-    accounts
-        .get_account(id)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found(format!("account {id} not found")))
+    found(
+        accounts.get_account(id).await?,
+        format!("account {id} not found"),
+    )
 }
 
 async fn create_account(
@@ -173,20 +168,20 @@ async fn update_account(
         )));
     }
     let parent = validated_parent(&accounts, payload.kind, payload.parent_account_id).await?;
-    accounts
-        .update_account(id, &name, payload.kind, parent)
-        .await?
-        .map(Json)
-        .ok_or_else(|| AppError::not_found(format!("account {id} not found")))
+    found(
+        accounts
+            .update_account(id, &name, payload.kind, parent)
+            .await?,
+        format!("account {id} not found"),
+    )
 }
 
 async fn delete_account(
     State(accounts): State<Arc<dyn AccountStore>>,
     Path(id): Path<i64>,
 ) -> Result<StatusCode, AppError> {
-    if accounts.delete_account(id).await? {
-        Ok(StatusCode::NO_CONTENT)
-    } else {
-        Err(AppError::not_found(format!("account {id} not found")))
-    }
+    deleted(
+        accounts.delete_account(id).await?,
+        format!("account {id} not found"),
+    )
 }
