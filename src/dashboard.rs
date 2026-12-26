@@ -6,7 +6,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 
-use crate::account::{AccountKind, AccountStore};
+use crate::account::{Account, AccountStore};
 use crate::category::{Category, CategoryStore};
 use crate::error::AppError;
 use crate::transaction::TransactionStore;
@@ -14,12 +14,8 @@ use crate::validation::validate_date;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AccountWithBalance {
-    pub id: i64,
-    pub name: String,
-    pub kind: AccountKind,
-    /// The wallet a savings account lives inside; `None` for every
-    /// other kind.
-    pub parent_account_id: Option<i64>,
+    #[serde(flatten)]
+    pub account: Account,
     pub balance_cents: i64,
 }
 
@@ -92,10 +88,7 @@ async fn accounts_with_balances(
                 .ok_or_else(|| AppError::internal("net worth overflow"))?;
         }
         accounts_with_balance.push(AccountWithBalance {
-            id: account.id,
-            name: account.name,
-            kind: account.kind,
-            parent_account_id: account.parent_account_id,
+            account,
             balance_cents,
         });
     }
