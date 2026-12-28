@@ -1,4 +1,5 @@
 use std::str::FromStr;
+use std::time::Duration;
 
 use chrono::Utc;
 use sqlx::SqlitePool;
@@ -18,9 +19,13 @@ pub struct SqliteStore {
 
 impl SqliteStore {
     pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
+        // Writers queue on busy_timeout behind BEGIN IMMEDIATE; pin the
+        // 5s sqlx default explicitly so that assumption cannot move
+        // with a library default change.
         let options = SqliteConnectOptions::from_str(url)?
             .create_if_missing(true)
-            .foreign_keys(true);
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5));
         let max_connections = if url.contains(":memory:") { 1 } else { 5 };
         let pool = SqlitePoolOptions::new()
             .max_connections(max_connections)
