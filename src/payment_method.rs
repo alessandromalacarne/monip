@@ -48,21 +48,39 @@ impl PaymentMethodKind {
             Self::Cash => &CASH,
         }
     }
+
+    /// Card-only behavior; `None` for kinds where being virtual is
+    /// meaningless (Pix, cash).
+    pub fn card_behavior(&self) -> Option<&'static dyn CardPaymentMethodBehavior> {
+        static CREDIT_CARD: CreditCardMethod = CreditCardMethod;
+        static DEBIT_CARD: DebitCardMethod = DebitCardMethod;
+        match self {
+            Self::CreditCard => Some(&CREDIT_CARD),
+            Self::DebitCard => Some(&DEBIT_CARD),
+            Self::Pix | Self::Cash => None,
+        }
+    }
 }
 
 /// Per-kind rules for a payment method: how its identifier is normalized
-/// for storage, whether a wallet may hold several of the kind, and
-/// whether the kind may be virtual. Implemented once per kind; storage
-/// code stays kind-agnostic and dispatches through this trait.
+/// for storage and whether a wallet may hold several of the kind.
+/// Implemented once per kind; storage code stays kind-agnostic and
+/// dispatches through this trait.
 pub trait PaymentMethodKindBehavior {
     fn kind(&self) -> PaymentMethodKind;
     fn multiple_per_account(&self) -> bool;
-    fn allows_virtual(&self) -> bool;
 
     /// Validates the caller-supplied identifier and returns the value
     /// to store, if any. For Pix the raw chave is masked here and never
     /// stored; for cards only the last 4 digits are ever accepted.
     fn normalize_identifier(&self, raw: Option<&str>) -> Result<Option<String>, String>;
+}
+
+/// Card-only behavior, implemented by the credit/debit kinds alone:
+/// being virtual is meaningless for Pix and cash, so it does not exist
+/// on the common trait.
+pub trait CardPaymentMethodBehavior: PaymentMethodKindBehavior {
+    fn normalize_virtual(&self, is_virtual: bool) -> bool;
 }
 
 pub struct PixMethod;
@@ -74,10 +92,6 @@ impl PaymentMethodKindBehavior for PixMethod {
 
     fn multiple_per_account(&self) -> bool {
         true
-    }
-
-    fn allows_virtual(&self) -> bool {
-        false
     }
 
     fn normalize_identifier(&self, raw: Option<&str>) -> Result<Option<String>, String> {
@@ -129,12 +143,14 @@ impl PaymentMethodKindBehavior for CreditCardMethod {
         true
     }
 
-    fn allows_virtual(&self) -> bool {
-        true
-    }
-
     fn normalize_identifier(&self, raw: Option<&str>) -> Result<Option<String>, String> {
         normalize_card_last_four(PaymentMethodKind::CreditCard, raw)
+    }
+}
+
+impl CardPaymentMethodBehavior for CreditCardMethod {
+    fn normalize_virtual(&self, is_virtual: bool) -> bool {
+        is_virtual
     }
 }
 
@@ -149,12 +165,14 @@ impl PaymentMethodKindBehavior for DebitCardMethod {
         true
     }
 
-    fn allows_virtual(&self) -> bool {
-        true
-    }
-
     fn normalize_identifier(&self, raw: Option<&str>) -> Result<Option<String>, String> {
         normalize_card_last_four(PaymentMethodKind::DebitCard, raw)
+    }
+}
+
+impl CardPaymentMethodBehavior for DebitCardMethod {
+    fn normalize_virtual(&self, is_virtual: bool) -> bool {
+        is_virtual
     }
 }
 
@@ -166,10 +184,6 @@ impl PaymentMethodKindBehavior for CashMethod {
     }
 
     fn multiple_per_account(&self) -> bool {
-        false
-    }
-
-    fn allows_virtual(&self) -> bool {
         false
     }
 
@@ -203,15 +217,25 @@ pub struct NewPaymentMethod {
 
 impl NewPaymentMethod {
     pub fn normalized(self) -> Result<Self, String> {
-        let behavior = self.kind.behavior();
-        if self.is_virtual && !behavior.allows_virtual() {
-            return Err(format!(
-                "virtual is only supported for credit_card and debit_card payment methods, not {}",
-                self.kind.as_str()
-            ));
-        }
-        let identifier = behavior.normalize_identifier(self.identifier.as_deref())?;
-        Ok(Self { identifier, ..self })
+        let is_virtual = match self.kind.card_behavior() {
+            Some(card) => card.normalize_virtual(self.is_virtual),
+            None if self.is_virtual => {
+                return Err(format!(
+                    "virtual is only supported for credit_card and debit_card payment methods, not {}",
+                    self.kind.as_str()
+                ));
+            }
+            None => false,
+        };
+        let identifier = self
+            .kind
+            .behavior()
+            .normalize_identifier(self.identifier.as_deref())?;
+        Ok(Self {
+            identifier,
+            is_virtual,
+            ..self
+        })
     }
 }
 
@@ -427,6 +451,17 @@ mod tests {
             }
             .normalized();
             assert!(rejected.is_err(), "{kind:?} must reject virtual");
+        }
+    }
+
+    #[test]
+    fn virtual_behavior_exists_only_for_cards() {
+        assert!(PaymentMethodKind::Pix.card_behavior().is_none());
+        assert!(PaymentMethodKind::Cash.card_behavior().is_none());
+        for kind in [PaymentMethodKind::CreditCard, PaymentMethodKind::DebitCard] {
+            let card = kind.card_behavior().expect("cards expose virtual behavior");
+            assert!(card.normalize_virtual(true));
+            assert!(!card.normalize_virtual(false));
         }
     }
 
