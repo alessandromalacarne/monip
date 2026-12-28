@@ -4,6 +4,7 @@ pub mod category;
 pub mod config;
 pub mod dashboard;
 pub mod error;
+pub mod payment_method;
 #[cfg(feature = "pluggy")]
 pub mod pluggy;
 pub mod sqlite;
