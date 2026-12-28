@@ -63,6 +63,22 @@ and no balance of its own.
 _Avoid_: tag, to suggest several can be attached; a transaction carries
 at most one
 
+**Payment method**:
+A **Wallet**'s way of paying or receiving money, referenced by a **Leg**:
+it has one **Payment method kind** and a stored identifier — a masked Pix
+key, a card's last 4 digits, or none for cash. A **Savings account** leg
+can reference a method of its parent **Wallet**, inherited rather than
+owned. A payment method is not an **Account**: it carries no legs and no
+balance of its own.
+_Avoid_: instrument
+
+**Payment method kind**:
+One of the closed kinds a **Payment method** can be — `pix`,
+`credit_card`, `debit_card`, or `cash` — deciding how its identifier is
+validated and stored, whether several may exist on one wallet, and
+whether it may be virtual (cards only).
+_Avoid_: payment type
+
 **Account balance**:
 The sum of the amounts of all **Legs** on an **Account**, over all time.
 
