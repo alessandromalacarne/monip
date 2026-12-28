@@ -125,6 +125,14 @@ The scheme prefix is case-sensitive — only the exact `Bearer ` works.
   used by a transaction returns `409`.
 - `GET/POST /api/categories`, `GET/PUT/DELETE /api/categories/{id}` —
   flat categories (tags). Deleting a category clears it from transactions.
+- `GET/POST /api/payment-methods`, `GET/PUT/DELETE /api/payment-methods/{id}` —
+  a wallet account's way of paying or receiving: closed `kind` (`pix`,
+  `credit_card`, `debit_card`, `cash`) plus a stored `identifier` (Pix chaves
+  are masked by the server before storage, cards keep only the last 4 digits,
+  cash has none) and `is_virtual` (cards only). Methods belong to wallet
+  accounts; savings buckets inherit their parent wallet's. A transaction leg
+  may reference one (`payment_method_id`); deleting a method clears the
+  reference from its legs.
 - `GET/POST /api/transactions`, `GET/PUT/DELETE /api/transactions/{id}` —
   a transfer between two accounts: exactly two legs on different accounts,
   signed `amount_cents`, non-zero, summing to zero. The payload also
