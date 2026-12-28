@@ -260,8 +260,10 @@ async fn savings_adjustment_for(
 }
 
 /// Posts one bucket adjustment leg pair against the opening equity
-/// account. Returns `(posted, transaction_id)`; a replay of the exact
-/// same report on the same date dedups on the external id.
+/// account under a fresh external id, so re-anchoring the same report
+/// after the computed balance moves again posts a new delta. Repeating
+/// a report while tied out never reaches here: the caller sees a zero
+/// delta then.
 async fn post_savings_delta(
     session: &mut dyn ImportSession,
     wallet_account_id: i64,
@@ -271,8 +273,9 @@ async fn post_savings_delta(
     adjustment_cents: i64,
 ) -> Result<(bool, Option<i64>), SyncError> {
     let equity_account_id = opening_equity_account_id(session).await?;
+    let unique = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
     let external_id = format!(
-        "pluggy-savings-adjustment-{wallet_account_id}-{account_id}-{date}-{reported_balance_cents}"
+        "pluggy-savings-adjustment-{wallet_account_id}-{account_id}-{date}-{reported_balance_cents}-{unique}"
     );
     let new = NewTransaction {
         date: date.to_string(),
