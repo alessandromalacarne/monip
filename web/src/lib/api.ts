@@ -99,7 +99,10 @@ export const api = {
   createPaymentMethod(payload: PaymentMethodPayload): Promise<PaymentMethod> {
     return post<PaymentMethod>('/api/payment-methods', payload);
   },
-  updatePaymentMethod(id: number, payload: PaymentMethodPayload): Promise<PaymentMethod> {
+  updatePaymentMethod(
+    id: number,
+    payload: PaymentMethodPayload,
+  ): Promise<PaymentMethod> {
     return put<PaymentMethod>(`/api/payment-methods/${id}`, payload);
   },
   deletePaymentMethod(id: number): Promise<void> {
