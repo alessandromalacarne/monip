@@ -9,6 +9,7 @@ use http_body_util::BodyExt;
 use monip::account::AccountStore;
 use monip::api::{AppState, router};
 use monip::category::CategoryStore;
+use monip::payment_method::PaymentMethodStore;
 use monip::sqlite::SqliteStore;
 use monip::transaction::TransactionStore;
 use serde_json::{Value, json};
@@ -33,8 +34,15 @@ impl Api {
         );
         let accounts: Arc<dyn AccountStore> = store.clone();
         let categories: Arc<dyn CategoryStore> = store.clone();
+        let payment_methods: Arc<dyn PaymentMethodStore> = store.clone();
         let transactions: Arc<dyn TransactionStore> = store;
-        let mut state = AppState::new(accounts, categories, transactions, TOKEN.to_string());
+        let mut state = AppState::new(
+            accounts,
+            categories,
+            transactions,
+            payment_methods,
+            TOKEN.to_string(),
+        );
         match web_dir {
             Some(web_dir) => state = state.with_web_dir(web_dir.to_string()),
             // Point at a guaranteed-absent dir so API-only mode never depends

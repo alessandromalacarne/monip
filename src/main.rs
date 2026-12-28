@@ -4,6 +4,7 @@ use monip::account::AccountStore;
 use monip::api::{AppState, router};
 use monip::category::CategoryStore;
 use monip::config::Config;
+use monip::payment_method::PaymentMethodStore;
 #[cfg(feature = "pluggy")]
 use monip::pluggy::HttpPluggyClient;
 use monip::sqlite::SqliteStore;
@@ -25,10 +26,12 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let accounts: Arc<dyn AccountStore> = store.clone();
     let categories: Arc<dyn CategoryStore> = store.clone();
     let transactions: Arc<dyn TransactionStore> = store.clone();
+    let payment_methods: Arc<dyn PaymentMethodStore> = store.clone();
     let state = AppState::new(
         accounts.clone(),
         categories,
         transactions.clone(),
+        payment_methods,
         config.token.clone(),
     )
     .with_web_dir(config.web_dir.clone());
