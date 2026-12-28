@@ -14,6 +14,9 @@ use crate::account::AccountStore;
 use crate::category::CategoryStore;
 use crate::dashboard::{DashboardState, router as dashboard_router};
 use crate::error::AppError;
+use crate::payment_method::{
+    PaymentMethodState, PaymentMethodStore, router as payment_method_router,
+};
 #[cfg(feature = "pluggy")]
 use crate::sync::{PluggySync, router as sync_router};
 use crate::transaction::TransactionStore;
@@ -24,6 +27,7 @@ pub struct AppState {
     accounts: Arc<dyn AccountStore>,
     categories: Arc<dyn CategoryStore>,
     transactions: Arc<dyn TransactionStore>,
+    payment_methods: Arc<dyn PaymentMethodStore>,
     token: Arc<String>,
     web_dir: String,
     #[cfg(feature = "pluggy")]
@@ -35,12 +39,14 @@ impl AppState {
         accounts: Arc<dyn AccountStore>,
         categories: Arc<dyn CategoryStore>,
         transactions: Arc<dyn TransactionStore>,
+        payment_methods: Arc<dyn PaymentMethodStore>,
         token: String,
     ) -> Self {
         Self {
             accounts,
             categories,
             transactions,
+            payment_methods,
             token: Arc::new(token),
             web_dir: "web/dist".to_string(),
             #[cfg(feature = "pluggy")]
@@ -98,6 +104,10 @@ pub fn router(state: AppState) -> Router {
         .merge(account::router(state.accounts.clone()))
         .merge(category::router(state.categories.clone()))
         .merge(transaction::router(state.transactions.clone()))
+        .merge(payment_method_router(PaymentMethodState {
+            payment_methods: state.payment_methods.clone(),
+            accounts: state.accounts.clone(),
+        }))
         .merge(dashboard_router(DashboardState {
             accounts: state.accounts.clone(),
             categories: state.categories.clone(),

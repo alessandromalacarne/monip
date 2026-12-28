@@ -10,6 +10,7 @@ use http_body_util::BodyExt;
 use monip::account::AccountStore;
 use monip::api::{AppState, router};
 use monip::category::CategoryStore;
+use monip::payment_method::PaymentMethodStore;
 use monip::pluggy::{
     Party, PaymentData, PluggyAccount, PluggyApi, PluggyCredentials, PluggyError, PluggyTransaction,
 };
@@ -172,11 +173,13 @@ impl Api {
         let accounts: Arc<dyn AccountStore> = store.clone();
         let categories: Arc<dyn CategoryStore> = store.clone();
         let import_store: Arc<dyn ImportStore> = store.clone();
+        let payment_methods: Arc<dyn PaymentMethodStore> = store.clone();
         let transactions: Arc<dyn TransactionStore> = store;
         let mut state = AppState::new(
             accounts.clone(),
             categories,
             transactions.clone(),
+            payment_methods,
             TOKEN.to_string(),
         );
         if let Some(fake) = fake {
