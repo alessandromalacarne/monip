@@ -15,6 +15,7 @@ fn leg_from_row(row: &SqliteRow) -> Result<Leg, StoreError> {
         transaction_id: row.try_get("transaction_id").map_err(map_db)?,
         account_id: row.try_get("account_id").map_err(map_db)?,
         amount_cents: row.try_get("amount_cents").map_err(map_db)?,
+        payment_method_id: row.try_get("payment_method_id").map_err(map_db)?,
     })
 }
 
@@ -23,7 +24,7 @@ async fn legs_for(
     transaction_id: i64,
 ) -> Result<Vec<Leg>, StoreError> {
     let leg_rows = sqlx::query(
-        "SELECT id, transaction_id, account_id, amount_cents
+        "SELECT id, transaction_id, account_id, amount_cents, payment_method_id
          FROM legs WHERE transaction_id = ? ORDER BY id",
     )
     .bind(transaction_id)
@@ -77,11 +78,37 @@ async fn validate_references(
     new: &NewTransaction,
 ) -> Result<(), StoreError> {
     for leg in &new.legs {
-        if !row_exists(&mut *conn, "accounts", leg.account_id).await? {
+        let parent: Option<Option<i64>> =
+            sqlx::query_scalar("SELECT parent_account_id FROM accounts WHERE id = ?")
+                .bind(leg.account_id)
+                .fetch_optional(&mut *conn)
+                .await
+                .map_err(map_db)?;
+        let Some(parent_account_id) = parent else {
             return Err(StoreError::Invalid(format!(
                 "account {} does not exist",
                 leg.account_id
             )));
+        };
+        if let Some(payment_method_id) = leg.payment_method_id {
+            let owner: Option<i64> =
+                sqlx::query_scalar("SELECT account_id FROM payment_methods WHERE id = ?")
+                    .bind(payment_method_id)
+                    .fetch_optional(&mut *conn)
+                    .await
+                    .map_err(map_db)?;
+            let Some(owner_account_id) = owner else {
+                return Err(StoreError::Invalid(format!(
+                    "payment method {payment_method_id} does not exist"
+                )));
+            };
+            // Savings legs inherit their parent wallet's payment methods.
+            if owner_account_id != leg.account_id && Some(owner_account_id) != parent_account_id {
+                return Err(StoreError::Invalid(format!(
+                    "payment method {payment_method_id} does not belong to account {} or its parent wallet",
+                    leg.account_id
+                )));
+            }
         }
     }
     if let Some(category_id) = new.category_id
@@ -102,12 +129,13 @@ async fn insert_legs(
     let mut inserted = Vec::with_capacity(legs.len());
     for leg in legs {
         let result = sqlx::query(
-            "INSERT INTO legs (transaction_id, account_id, amount_cents)
-             VALUES (?, ?, ?)",
+            "INSERT INTO legs (transaction_id, account_id, amount_cents, payment_method_id)
+             VALUES (?, ?, ?, ?)",
         )
         .bind(transaction_id)
         .bind(leg.account_id)
         .bind(leg.amount_cents)
+        .bind(leg.payment_method_id)
         .execute(&mut *conn)
         .await
         .map_err(map_db)?;
@@ -116,6 +144,7 @@ async fn insert_legs(
             transaction_id,
             account_id: leg.account_id,
             amount_cents: leg.amount_cents,
+            payment_method_id: leg.payment_method_id,
         });
     }
     Ok(inserted)
@@ -255,7 +284,7 @@ impl TransactionStore for SqliteStore {
         .await
         .map_err(map_db)?;
         let leg_rows = sqlx::query(
-            "SELECT id, transaction_id, account_id, amount_cents
+            "SELECT id, transaction_id, account_id, amount_cents, payment_method_id
              FROM legs ORDER BY transaction_id, id",
         )
         .fetch_all(&self.pool)
