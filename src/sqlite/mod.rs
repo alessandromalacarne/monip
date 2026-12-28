@@ -72,16 +72,14 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let legs = table_columns(pool, "legs").await?;
     let accounts = table_columns(pool, "accounts").await?;
     let payment_methods = table_columns(pool, "payment_methods").await?;
-    let shape_ok = has_column(&transactions, "category_id")
-        && has_column(&transactions, "source")
-        && has_column(&transactions, "external_id")
+    let shape_ok = has_columns(&transactions, &["category_id", "source", "external_id"])
         && !has_column(&legs, "category_id")
         && has_column(&accounts, "parent_account_id")
         && has_column(&legs, "payment_method_id")
-        && has_column(&payment_methods, "account_id")
-        && has_column(&payment_methods, "kind")
-        && has_column(&payment_methods, "identifier")
-        && has_column(&payment_methods, "is_virtual");
+        && has_columns(
+            &payment_methods,
+            &["account_id", "kind", "identifier", "is_virtual"],
+        );
     if shape_ok {
         Ok(())
     } else {
@@ -91,6 +89,10 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 
 fn has_column(columns: &[String], name: &str) -> bool {
     columns.iter().any(|column| column == name)
+}
+
+fn has_columns(columns: &[String], required: &[&str]) -> bool {
+    required.iter().all(|name| has_column(columns, name))
 }
 
 async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, sqlx::Error> {
