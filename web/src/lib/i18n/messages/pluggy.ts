@@ -73,7 +73,7 @@ export const enPluggy = {
     'Pluggy did not report a balance for this account, so Monip cannot check whether the wallet matches.',
   'pluggy.nameCollisions': 'Name collisions',
   'pluggy.collisionsHintBefore':
-    'These counterparties already exist as a non-external account, so their transactions were skipped. Rename one of them on the',
+    'These savings names are already used by an account that is not a savings account of this wallet, so their transactions were skipped. Rename one of them on the',
   'pluggy.collisionsHintAfter': 'and sync again.',
   'pluggy.collisionLine': '{name} — {kind} account #{id}',
   'pluggy.skippedTransactions': 'Skipped transactions',
@@ -165,7 +165,7 @@ export const ptPluggy: Record<keyof typeof enPluggy, string> = {
     'O Pluggy não informou saldo para esta conta, então o Monip não consegue conferir se a carteira bate.',
   'pluggy.nameCollisions': 'Colisões de nome',
   'pluggy.collisionsHintBefore':
-    'Essas contrapartes já existem como uma conta não externa, então suas transações foram ignoradas. Renomeie uma delas na',
+    'Esses nomes de poupança já são usados por uma conta que não é uma poupança desta carteira, então suas transações foram ignoradas. Renomeie um deles na',
   'pluggy.collisionsHintAfter': 'e sincronize de novo.',
   'pluggy.collisionLine': '{name} — conta {kind} #{id}',
   'pluggy.skippedTransactions': 'Transações ignoradas',
