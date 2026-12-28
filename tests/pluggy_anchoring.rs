@@ -248,6 +248,62 @@ async fn savings_adjustment_posts_delta_against_equity_and_is_idempotent() {
     assert_eq!(transaction_count(&api).await, count_after_first);
 }
 
+/// Repeating the same report on the same date after the computed
+/// balance moves away again must re-anchor: idempotency comes from the
+/// delta recomputing to 0 while tied out, not from the posting's
+/// external identity.
+#[tokio::test]
+async fn savings_adjustment_reanchors_when_computed_balance_moves_back() {
+    let api = Api::new(Some(fake_pluggy())).await;
+    let wallet_id = api.wallet().await;
+    let bucket_id = create_savings_bucket(&api, wallet_id, "Cofrinho de exemplo").await;
+    seed_reservation(&api, wallet_id, bucket_id).await;
+
+    let payload = json!({
+        "wallet_account_id": wallet_id,
+        "date": "2026-01-31",
+        "balances": [{ "account_id": bucket_id, "balance_cents": 10000 }],
+    });
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/savings-adjustments",
+            Some(payload.clone()),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    assert_eq!(body.unwrap()["adjustments"][0]["posted"], true);
+
+    // The computed balance drops back to the seeded 7000.
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/transactions",
+            Some(transaction_body(
+                "2026-01-31",
+                "Retirada manual de exemplo",
+                legs_json(&[(bucket_id, -3000), (wallet_id, 3000)]),
+            )),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body:?}");
+
+    let (status, body) = api
+        .send(
+            Method::POST,
+            "/api/pluggy/savings-adjustments",
+            Some(payload),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body:?}");
+    let adjustments = body.unwrap()["adjustments"].as_array().unwrap().clone();
+    assert_eq!(adjustments[0]["computed_balance_cents"], 7000);
+    assert_eq!(adjustments[0]["adjustment_cents"], 3000);
+    assert_eq!(adjustments[0]["posted"], true);
+    assert!(adjustments[0]["transaction_id"].is_i64(), "{adjustments:?}");
+    assert_eq!(dashboard_balance(&api, "Cofrinho de exemplo").await, 10000);
+}
+
 #[tokio::test]
 async fn savings_adjustment_rejects_non_buckets_and_unknown_accounts() {
     let api = Api::new(Some(fake_pluggy())).await;
