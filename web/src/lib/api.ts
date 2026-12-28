@@ -9,6 +9,8 @@ import type {
   NewTransaction,
   OpeningBalancePayload,
   OpeningBalanceReport,
+  PaymentMethod,
+  PaymentMethodPayload,
   PluggyAccount,
   PluggyCredentials,
   SyncPayload,
@@ -90,6 +92,18 @@ export const api = {
   },
   deleteCategory(id: number): Promise<void> {
     return del(`/api/categories/${id}`);
+  },
+  listPaymentMethods(): Promise<PaymentMethod[]> {
+    return request<PaymentMethod[]>('/api/payment-methods');
+  },
+  createPaymentMethod(payload: PaymentMethodPayload): Promise<PaymentMethod> {
+    return post<PaymentMethod>('/api/payment-methods', payload);
+  },
+  updatePaymentMethod(id: number, payload: PaymentMethodPayload): Promise<PaymentMethod> {
+    return put<PaymentMethod>(`/api/payment-methods/${id}`, payload);
+  },
+  deletePaymentMethod(id: number): Promise<void> {
+    return del(`/api/payment-methods/${id}`);
   },
   listTransactions(): Promise<Transaction[]> {
     return request<Transaction[]>('/api/transactions');
