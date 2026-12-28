@@ -23,11 +23,31 @@ export interface CategoryPayload {
   name: string;
 }
 
+export type PaymentMethodKind = 'pix' | 'credit_card' | 'debit_card' | 'cash';
+
+export interface PaymentMethod {
+  id: number;
+  account_id: number;
+  kind: PaymentMethodKind;
+  /** Stored identifier: masked Pix chave, card last 4 digits, or null for cash. */
+  identifier: string | null;
+  is_virtual: boolean;
+}
+
+export interface PaymentMethodPayload {
+  account_id: number;
+  kind: PaymentMethodKind;
+  /** Raw input: full Pix chave (masked by the server before storage) or card last 4 digits. */
+  identifier?: string | null;
+  is_virtual?: boolean;
+}
+
 export interface Leg {
   id: number;
   transaction_id: number;
   account_id: number;
   amount_cents: number;
+  payment_method_id: number | null;
 }
 
 export interface Transaction {
@@ -41,6 +61,7 @@ export interface Transaction {
 export interface NewLeg {
   account_id: number;
   amount_cents: number;
+  payment_method_id?: number | null;
 }
 
 export interface NewTransaction {
