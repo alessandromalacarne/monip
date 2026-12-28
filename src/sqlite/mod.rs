@@ -201,4 +201,14 @@ mod tests {
             .unwrap_err();
         assert!(is_foreign_key_violation(&err));
     }
+
+    #[tokio::test]
+    async fn busy_timeout_is_five_seconds_on_pooled_connections() {
+        let store = store().await;
+        let timeout: i64 = sqlx::query_scalar("PRAGMA busy_timeout")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(timeout, 5000);
+    }
 }
