@@ -106,7 +106,7 @@ async fn fresh_database_is_migrated_to_the_latest_version_once() {
     drop(store);
 
     let pool = pool_for(&path).await;
-    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3]);
+    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3, 4]);
     assert!(
         columns(&pool, "accounts")
             .await
@@ -123,6 +123,19 @@ async fn fresh_database_is_migrated_to_the_latest_version_once() {
             .iter()
             .any(|c| c == "category_id")
     );
+    assert!(
+        columns(&pool, "legs")
+            .await
+            .iter()
+            .any(|c| c == "payment_method_id")
+    );
+    let method_columns = columns(&pool, "payment_methods").await;
+    for expected in ["account_id", "kind", "identifier", "is_virtual"] {
+        assert!(
+            method_columns.iter().any(|c| c == expected),
+            "{method_columns:?}"
+        );
+    }
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
@@ -153,7 +166,7 @@ async fn untracked_master_shape_database_upgrades_in_place() {
     drop(store);
 
     let pool = pool_for(&path).await;
-    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3]);
+    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3, 4]);
     assert!(
         columns(&pool, "transactions")
             .await
@@ -236,7 +249,7 @@ async fn master_shape_database_with_legs_upgrades_in_place() {
     drop(store);
 
     let pool = pool_for(&path).await;
-    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3]);
+    assert_eq!(applied_versions(&pool).await, vec![1, 2, 3, 4]);
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }

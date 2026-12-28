@@ -17,6 +17,7 @@ pub struct Leg {
     pub transaction_id: i64,
     pub account_id: i64,
     pub amount_cents: i64,
+    pub payment_method_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,6 +34,8 @@ pub struct Transaction {
 pub struct NewLeg {
     pub account_id: i64,
     pub amount_cents: i64,
+    #[serde(default)]
+    pub payment_method_id: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -180,6 +183,7 @@ mod tests {
             .map(|(index, amount)| NewLeg {
                 account_id: (index + 1) as i64,
                 amount_cents: *amount,
+                payment_method_id: None,
             })
             .collect()
     }

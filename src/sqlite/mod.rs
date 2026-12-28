@@ -8,6 +8,7 @@ use crate::error::StoreError;
 
 mod accounts;
 mod categories;
+mod payment_methods;
 #[cfg(feature = "pluggy")]
 mod sync;
 mod transactions;
@@ -51,7 +52,16 @@ async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let has_external_id = has_column(&transactions, "external_id");
     let legs_have_category = has_column(&legs, "category_id");
     let import_columns_consistent = has_source == has_external_id;
-    if has_category && !legs_have_category && import_columns_consistent {
+    // The payment-methods migration adds both the table and the leg
+    // column; a database with only one of them is half-migrated.
+    let payment_methods = table_columns(pool, "payment_methods").await?;
+    let payment_columns_consistent =
+        has_column(&legs, "payment_method_id") == !payment_methods.is_empty();
+    if has_category
+        && !legs_have_category
+        && import_columns_consistent
+        && payment_columns_consistent
+    {
         return Ok(());
     }
     Err(unsupported_format())
@@ -61,11 +71,17 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let transactions = table_columns(pool, "transactions").await?;
     let legs = table_columns(pool, "legs").await?;
     let accounts = table_columns(pool, "accounts").await?;
+    let payment_methods = table_columns(pool, "payment_methods").await?;
     let shape_ok = has_column(&transactions, "category_id")
         && has_column(&transactions, "source")
         && has_column(&transactions, "external_id")
         && !has_column(&legs, "category_id")
-        && has_column(&accounts, "parent_account_id");
+        && has_column(&accounts, "parent_account_id")
+        && has_column(&legs, "payment_method_id")
+        && has_column(&payment_methods, "account_id")
+        && has_column(&payment_methods, "kind")
+        && has_column(&payment_methods, "identifier")
+        && has_column(&payment_methods, "is_virtual");
     if shape_ok {
         Ok(())
     } else {

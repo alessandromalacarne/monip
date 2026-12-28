@@ -122,10 +122,12 @@ async fn build_opening_transaction(
             NewLeg {
                 account_id: wallet_account_id,
                 amount_cents,
+                payment_method_id: None,
             },
             NewLeg {
                 account_id: equity_account_id,
                 amount_cents: checked_neg(amount_cents)?,
+                payment_method_id: None,
             },
         ],
     })
