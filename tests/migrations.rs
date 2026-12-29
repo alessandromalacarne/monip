@@ -84,6 +84,24 @@ async fn applied_versions(pool: &SqlitePool) -> Vec<i64> {
         .collect()
 }
 
+async fn assert_payment_method_schema(pool: &SqlitePool) {
+    let method_columns = columns(pool, "payment_methods").await;
+    for expected in ["account_id", "kind", "identifier"] {
+        assert!(
+            method_columns.iter().any(|c| c == expected),
+            "{method_columns:?}"
+        );
+    }
+    assert!(!method_columns.iter().any(|c| c == "is_virtual"));
+    let card_columns = columns(pool, "payment_method_cards").await;
+    for expected in ["payment_method_id", "is_virtual"] {
+        assert!(
+            card_columns.iter().any(|c| c == expected),
+            "{card_columns:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn fresh_database_is_migrated_to_the_latest_version_once() {
     let path = db_path("fresh");
@@ -129,21 +147,7 @@ async fn fresh_database_is_migrated_to_the_latest_version_once() {
             .iter()
             .any(|c| c == "payment_method_id")
     );
-    let method_columns = columns(&pool, "payment_methods").await;
-    for expected in ["account_id", "kind", "identifier"] {
-        assert!(
-            method_columns.iter().any(|c| c == expected),
-            "{method_columns:?}"
-        );
-    }
-    assert!(!method_columns.iter().any(|c| c == "is_virtual"));
-    let card_columns = columns(&pool, "payment_method_cards").await;
-    for expected in ["payment_method_id", "is_virtual"] {
-        assert!(
-            card_columns.iter().any(|c| c == expected),
-            "{card_columns:?}"
-        );
-    }
+    assert_payment_method_schema(&pool).await;
     pool.close().await;
     let _ = std::fs::remove_file(&path);
 }
