@@ -57,17 +57,15 @@ async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     // no virtual column on the table); any other mix is half-migrated.
     let payment_methods = table_columns(pool, "payment_methods").await?;
     let payment_method_cards = table_columns(pool, "payment_method_cards").await?;
-    let payment_columns_consistent = match (
-        has_column(&legs, "payment_method_id"),
-        payment_methods.is_empty(),
-        payment_method_cards.is_empty(),
-        has_column(&payment_methods, "is_virtual"),
-    ) {
-        (false, true, true, false) | (true, false, true, true) | (true, false, false, false) => {
-            true
-        }
-        _ => false,
-    };
+    let payment_columns_consistent = matches!(
+        (
+            has_column(&legs, "payment_method_id"),
+            payment_methods.is_empty(),
+            payment_method_cards.is_empty(),
+            has_column(&payment_methods, "is_virtual"),
+        ),
+        (false, true, true, false) | (true, false, true, true) | (true, false, false, false)
+    );
     if has_category
         && !legs_have_category
         && import_columns_consistent
