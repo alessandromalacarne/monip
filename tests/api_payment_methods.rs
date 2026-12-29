@@ -302,6 +302,57 @@ async fn deleting_used_payment_method_clears_leg_reference() {
 }
 
 #[tokio::test]
+async fn changing_kind_moves_the_virtual_flag_with_card_rows() {
+    let api = Api::new().await;
+    let wallet = api.account("Checking", "wallet").await;
+
+    let (status, created) = api
+        .post(
+            "/api/payment-methods",
+            json!({
+                "account_id": wallet,
+                "kind": "credit_card",
+                "identifier": "1234",
+                "is_virtual": true,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created:?}");
+    let id = created.unwrap()["id"].as_i64().unwrap();
+
+    // Card -> Pix: the card row (and its virtual flag) goes away.
+    let (status, updated) = api
+        .put(
+            &format!("/api/payment-methods/{id}"),
+            json!({ "account_id": wallet, "kind": "pix", "identifier": "chave-fake-9999" }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated:?}");
+    let updated = updated.unwrap();
+    assert_eq!(updated["kind"], "pix");
+    assert_eq!(updated["is_virtual"], false);
+
+    // Pix -> debit card: a card row is created and carries the flag.
+    let (status, updated) = api
+        .put(
+            &format!("/api/payment-methods/{id}"),
+            json!({
+                "account_id": wallet,
+                "kind": "debit_card",
+                "identifier": "5678",
+                "is_virtual": true,
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{updated:?}");
+    assert_eq!(updated.unwrap()["is_virtual"], true);
+
+    let (status, fetched) = api.get(&format!("/api/payment-methods/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched.unwrap()["is_virtual"], true);
+}
+
+#[tokio::test]
 async fn used_payment_method_cannot_move_to_another_wallet() {
     let api = Api::new().await;
     let wallet = api.account("Checking", "wallet").await;
