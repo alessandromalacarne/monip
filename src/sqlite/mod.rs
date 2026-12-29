@@ -52,11 +52,22 @@ async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let has_external_id = has_column(&transactions, "external_id");
     let legs_have_category = has_column(&legs, "category_id");
     let import_columns_consistent = has_source == has_external_id;
-    // The payment-methods migration adds both the table and the leg
-    // column; a database with only one of them is half-migrated.
+    // The payment-methods migrations add the table, the leg column and
+    // the card-rows table in step (v4: table+column, v5: card rows and
+    // no virtual column on the table); any other mix is half-migrated.
     let payment_methods = table_columns(pool, "payment_methods").await?;
-    let payment_columns_consistent =
-        has_column(&legs, "payment_method_id") == !payment_methods.is_empty();
+    let payment_method_cards = table_columns(pool, "payment_method_cards").await?;
+    let payment_columns_consistent = match (
+        has_column(&legs, "payment_method_id"),
+        payment_methods.is_empty(),
+        payment_method_cards.is_empty(),
+        has_column(&payment_methods, "is_virtual"),
+    ) {
+        (false, true, true, false) | (true, false, true, true) | (true, false, false, false) => {
+            true
+        }
+        _ => false,
+    };
     if has_category
         && !legs_have_category
         && import_columns_consistent
@@ -72,14 +83,13 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let legs = table_columns(pool, "legs").await?;
     let accounts = table_columns(pool, "accounts").await?;
     let payment_methods = table_columns(pool, "payment_methods").await?;
+    let payment_method_cards = table_columns(pool, "payment_method_cards").await?;
     let shape_ok = has_columns(&transactions, &["category_id", "source", "external_id"])
         && !has_column(&legs, "category_id")
         && has_column(&accounts, "parent_account_id")
         && has_column(&legs, "payment_method_id")
-        && has_columns(
-            &payment_methods,
-            &["account_id", "kind", "identifier", "is_virtual"],
-        );
+        && has_columns(&payment_methods, &["account_id", "kind", "identifier"])
+        && has_columns(&payment_method_cards, &["payment_method_id", "is_virtual"]);
     if shape_ok {
         Ok(())
     } else {
