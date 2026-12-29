@@ -1,32 +1,22 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
-  import { api, ApiError } from '../../lib/api';
-  import { clearToken } from '../../lib/token';
+  import { api } from '../../lib/api';
+  import { errorMessage } from '../../lib/errors';
+  import { handleUnauthorized } from '../../lib/session';
   import {
     clearPluggyCredentials,
     loadPluggyCredentials,
     savePluggyCredentials,
   } from '../../lib/pluggy-credentials';
   import { formatCents } from '../../lib/money';
+  import { t } from '../../lib/i18n/locale.svelte';
   import type {
     Account,
     PluggyAccount,
     PluggyCredentials,
-    SkippedReason,
     SyncPayload,
     SyncReport,
   } from '../../lib/types';
-
-  const skippedReasonLabels: Record<SkippedReason, string> = {
-    pending: 'Pending',
-    unknown_status: 'Unknown status',
-    unsupported_amount: 'Unsupported amount',
-    invalid_date: 'Invalid date',
-    no_counterparty: 'No counterparty',
-    name_collision: 'Name collision',
-    sign_mismatch: 'Sign mismatch',
-  };
 
   let accounts = $state<Account[]>([]);
   let pluggyAccounts = $state<PluggyAccount[]>([]);
@@ -61,7 +51,7 @@
   );
   const selectedWalletName = $derived(
     wallets.find((account) => account.id === Number(walletAccountId))?.name ??
-      'this wallet',
+      t('pluggy.thisWallet'),
   );
   const totalSkipped = $derived(
     report
@@ -71,16 +61,6 @@
           report.skipped_name_collision
       : 0,
   );
-
-  async function handleUnauthorized(err: unknown): Promise<boolean> {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      await invalidateAll();
-      await goto('/login');
-      return true;
-    }
-    return false;
-  }
 
   async function loadAll() {
     loading = true;
@@ -102,8 +82,7 @@
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error =
-          err instanceof Error ? err.message : 'Could not load Pluggy accounts';
+        error = errorMessage(err, t('pluggy.loadError'));
       }
     } finally {
       loading = false;
@@ -118,7 +97,7 @@
       item_id: credentialItemId.trim(),
     };
     if (!entered.client_id || !entered.client_secret || !entered.item_id) {
-      credentialError = 'All three Pluggy credential fields are required.';
+      credentialError = t('pluggy.credentialsRequired');
       return;
     }
     credentialError = null;
@@ -130,10 +109,7 @@
       if (await handleUnauthorized(err)) {
         return;
       }
-      credentialError =
-        err instanceof Error
-          ? err.message
-          : 'Could not validate Pluggy credentials';
+      credentialError = errorMessage(err, t('pluggy.validateCredentialsError'));
       return;
     }
     savePluggyCredentials(entered);
@@ -176,8 +152,7 @@
     } catch (err) {
       syncing = false;
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : 'Could not sync transactions';
+        actionError = errorMessage(err, t('pluggy.syncError'));
       }
       return;
     }
@@ -210,12 +185,14 @@
         };
       }
       openingMessage = result.already_posted
-        ? 'This opening balance was already posted earlier, so nothing was created again. Run the sync again to verify the difference.'
-        : `Opening balance posted. “${selectedWalletName}” is now ${formatCents(current.wallet_balance_cents + amount)} in Monip. Run the sync again to verify the difference is zero.`;
+        ? t('pluggy.openingAlreadyPosted')
+        : t('pluggy.openingPosted', {
+            name: selectedWalletName,
+            amount: formatCents(current.wallet_balance_cents + amount),
+          });
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        actionError =
-          err instanceof Error ? err.message : 'Could not post opening balance';
+        actionError = errorMessage(err, t('pluggy.openingError'));
       }
     }
     openingPosting = false;
@@ -223,43 +200,43 @@
 </script>
 
 <svelte:head>
-  <title>Monip — pluggy</title>
+  <title>{t('pluggy.title')}</title>
 </svelte:head>
 
 <div class="page-head">
   <div>
-    <h1 style="margin-bottom:4px">Pluggy Bank Sync</h1>
+    <h1 style="margin-bottom:4px">{t('pluggy.heading')}</h1>
     <p class="muted" style="margin:0">
-      Credentials stay strictly in this browser. Only BANK accounts in BRL sync.
+      {t('pluggy.subtitle')}
     </p>
   </div>
   {#if credentials}
     <button type="button" class="btn-sm" onclick={changeCredentials}>
-      Change credentials
+      {t('pluggy.changeCredentials')}
     </button>
   {/if}
 </div>
 
 {#if loading}
-  <p>Loading…</p>
+  <p>{t('common.loading')}</p>
 {:else if !pluggyEnabled}
   <p>
-    Pluggy is not enabled on this server. This build was compiled without the
-    <code>pluggy</code> feature.
+    {t('pluggy.notEnabledBefore')}
+    <code>pluggy</code>
+    {t('pluggy.notEnabledAfter')}
   </p>
 {:else if !credentials}
   <form class="card stack-form" onsubmit={submitCredentials}>
-    <h2>Pluggy credentials</h2>
+    <h2>{t('pluggy.credentialsHeading')}</h2>
     <p class="muted">
-      Your Pluggy credentials stay in this browser and are sent with each
-      request; the server does not store them.
+      {t('pluggy.credentialsHint')}
     </p>
     <label>
-      Client ID
+      {t('pluggy.clientId')}
       <input bind:value={credentialClientId} autocomplete="off" />
     </label>
     <label>
-      Client secret
+      {t('pluggy.clientSecret')}
       <input
         type="password"
         bind:value={credentialClientSecret}
@@ -267,10 +244,12 @@
       />
     </label>
     <label>
-      Item ID
+      {t('pluggy.itemId')}
       <input bind:value={credentialItemId} autocomplete="off" />
     </label>
-    <button type="submit" class="btn-primary">Save credentials</button>
+    <button type="submit" class="btn-primary">
+      {t('pluggy.saveCredentials')}
+    </button>
     {#if credentialError}
       <p class="error" role="alert" style="margin:0">{credentialError}</p>
     {/if}
@@ -280,11 +259,11 @@
 {:else}
   <div class="pluggy-grid">
     <form class="card sync-form" onsubmit={submit}>
-      <h2>Sync parameters</h2>
+      <h2>{t('pluggy.syncParams')}</h2>
       <label>
-        Pluggy account
+        {t('pluggy.accountLabel')}
         <select bind:value={pluggyAccountId}>
-          <option value="">Choose a Pluggy account…</option>
+          <option value="">{t('pluggy.chooseAccount')}</option>
           {#each pluggyAccounts as account (account.id)}
             <option value={account.id}>
               {account.name} ({account.type}{account.subtype
@@ -297,14 +276,13 @@
       </label>
       {#if selectedPluggyAccount && !canSync}
         <p class="muted">
-          Only BANK accounts in BRL can be synced; other accounts are listed but
-          not imported.
+          {t('pluggy.onlyBank')}
         </p>
       {/if}
       <label>
-        Monip wallet
+        {t('pluggy.walletLabel')}
         <select bind:value={walletAccountId}>
-          <option value="">Choose a wallet…</option>
+          <option value="">{t('common.chooseWallet')}</option>
           {#each wallets as account (account.id)}
             <option value={String(account.id)}>{account.name}</option>
           {/each}
@@ -312,24 +290,24 @@
       </label>
       {#if wallets.length === 0}
         <p class="muted">
-          No wallet accounts yet. Add one on the <a href="/accounts">
-            Accounts page
-          </a> first.
+          {t('pluggy.noWalletsBefore')}
+          <a href="/accounts">{t('common.accountsPage')}</a>
+          {t('pluggy.noWalletsAfter')}
         </p>
       {/if}
       <div class="date-row">
         <label>
-          From (optional)
+          {t('pluggy.fromOptional')}
           <input type="date" bind:value={dateFrom} />
         </label>
         <label>
-          To (optional)
+          {t('pluggy.toOptional')}
           <input type="date" bind:value={dateTo} />
         </label>
       </div>
-      <p class="muted">Leave the dates blank to sync the last 90 days.</p>
+      <p class="muted">{t('pluggy.leaveDatesBlank')}</p>
       <button class="btn-primary" type="submit" disabled={!canSync || syncing}>
-        {syncing ? 'Syncing…' : 'Sync transactions'}
+        {syncing ? t('pluggy.syncing') : t('pluggy.syncNow')}
       </button>
     </form>
 
@@ -340,98 +318,92 @@
 
       {#if pluggyAccounts.length === 0}
         <p class="muted" style="margin:0">
-          No Pluggy accounts found for the configured connection.
+          {t('pluggy.noAccountsFound')}
         </p>
       {/if}
 
       {#if !report}
         <div class="card" style="margin:0">
           <p class="muted" style="margin:0">
-            Run a sync to see created, duplicates and skipped transactions here.
+            {t('pluggy.emptyReport')}
           </p>
         </div>
       {/if}
 
       {#if report}
-        <h2>Sync report</h2>
+        <h2>{t('pluggy.report')}</h2>
         <div class="flow-stats">
           <div class="flow-stat">
-            <div class="stat-label">Created</div>
+            <div class="stat-label">{t('pluggy.created')}</div>
             <div class="flow-value pos">{report.created}</div>
           </div>
           <div class="flow-stat">
-            <div class="stat-label">Duplicates</div>
+            <div class="stat-label">{t('pluggy.duplicates')}</div>
             <div class="flow-value">{report.duplicates}</div>
           </div>
           <div class="flow-stat stat-skipped">
-            <div class="stat-label">Skipped (pending)</div>
+            <div class="stat-label">{t('pluggy.skippedPending')}</div>
             <div class="flow-value">{report.skipped_pending}</div>
           </div>
           <div class="flow-stat">
-            <div class="stat-label">Skipped (no counterparty)</div>
+            <div class="stat-label">{t('pluggy.skippedNoCounterparty')}</div>
             <div class="flow-value">{report.skipped_no_counterparty}</div>
           </div>
           <div class="flow-stat">
-            <div class="stat-label">Skipped (unsupported)</div>
+            <div class="stat-label">{t('pluggy.skippedUnsupported')}</div>
             <div class="flow-value">{report.skipped_unsupported}</div>
           </div>
           <div class="flow-stat">
-            <div class="stat-label">Skipped (name collision)</div>
+            <div class="stat-label">{t('pluggy.skippedNameCollision')}</div>
             <div class="flow-value">{report.skipped_name_collision}</div>
           </div>
         </div>
         {#if report.pluggy_balance_cents !== null && report.implied_opening_cents !== null}
           <div class="card" style="margin-top:20px">
-            <h3 style="margin-top:0">Balance check against Pluggy</h3>
+            <h3 style="margin-top:0">{t('pluggy.balanceCheck')}</h3>
             <p>
-              Pluggy says this account has <strong>
+              {t('pluggy.pluggySaysBefore')}
+              <strong>
                 {formatCents(report.pluggy_balance_cents)}
-              </strong> (read when this sync started).
+              </strong>
+              {t('pluggy.pluggySaysAfter')}
             </p>
             <p>
-              Monip shows <strong>
+              {t('pluggy.monipShowsBefore')}
+              <strong>
                 {formatCents(report.wallet_balance_cents)}
               </strong>
-              for “{selectedWalletName}”, counting only the transactions
-              imported so far.
+              {t('pluggy.monipShowsAfter', { name: selectedWalletName })}
             </p>
             {#if report.implied_opening_cents === 0}
-              <p>They match. Nothing to post.</p>
+              <p>{t('pluggy.theyMatch')}</p>
               {#if openingMessage}
                 <p>{openingMessage}</p>
               {/if}
             {:else}
               <p>
-                The difference is <strong>
+                {t('pluggy.differenceBefore')}
+                <strong>
                   {formatCents(report.implied_opening_cents)}
                 </strong>
-                ({formatCents(report.pluggy_balance_cents)} − {formatCents(
-                  report.wallet_balance_cents,
-                )}). That difference is the balance from before the first
-                imported transaction.
+                {t('pluggy.differenceAfter', {
+                  pluggy: formatCents(report.pluggy_balance_cents),
+                  wallet: formatCents(report.wallet_balance_cents),
+                })}
               </p>
               <p class="muted">
-                Monip will not post this by itself. If you press the button
-                below, Monip creates exactly one transaction: {formatCents(
-                  report.implied_opening_cents,
-                )} to “{selectedWalletName}” and {formatCents(
-                  -report.implied_opening_cents,
-                )} to the equity account “Opening balance”, dated the day before your
-                earliest imported transaction. You can delete it later like any other
-                transaction. Pressing it again creates nothing.
+                {t('pluggy.openingExplain', {
+                  amount: formatCents(report.implied_opening_cents),
+                  negAmount: formatCents(-report.implied_opening_cents),
+                  name: selectedWalletName,
+                })}
               </p>
               <p class="muted">
-                This only covers the wallet itself. Money reserved in savings
-                buckets inside it has its own separate opening balances, which
-                Pluggy does not report — those stay as they are.
+                {t('pluggy.openingSavingsNote')}
               </p>
               {#if totalSkipped > 0}
                 <p class="muted">
-                  Note: this sync skipped {totalSkipped}
-                  {totalSkipped === 1 ? 'transaction' : 'transactions'}. A
-                  missing transaction would be counted inside the difference
-                  above, so only post if those skips are expected — otherwise
-                  sync again first.
+                  {t('pluggy.skippedNote', { count: totalSkipped })}
                 </p>
               {/if}
               {#if openingMessage}
@@ -444,52 +416,54 @@
                   onclick={postOpeningBalance}
                 >
                   {openingPosting
-                    ? 'Posting…'
-                    : `Post opening balance of ${formatCents(report.implied_opening_cents)}`}
+                    ? t('pluggy.posting')
+                    : t('pluggy.postOpening', {
+                        amount: formatCents(report.implied_opening_cents),
+                      })}
                 </button>
               {/if}
             {/if}
           </div>
         {:else}
           <div class="card" style="margin-top:20px">
-            <h3 style="margin-top:0">Balance check against Pluggy</h3>
+            <h3 style="margin-top:0">{t('pluggy.balanceCheck')}</h3>
             <p class="muted">
-              Pluggy did not report a balance for this account, so Monip cannot
-              check whether the wallet matches.
+              {t('pluggy.balanceUnknown')}
             </p>
           </div>
         {/if}
         {#if report.name_collisions.length > 0}
           <div class="warning-card" style="margin-top:20px">
-            <h3 style="margin-top:0">Name collisions</h3>
+            <h3 style="margin-top:0">{t('pluggy.nameCollisions')}</h3>
             <p class="muted">
-              These counterparties already exist as a non-external account, so
-              their transactions were skipped. Rename one of them on the <a
-                href="/accounts"
-              >
-                Accounts page
-              </a> and sync again.
+              {t('pluggy.collisionsHintBefore')}
+              <a href="/accounts">{t('common.accountsPage')}</a>
+              {t('pluggy.collisionsHintAfter')}
             </p>
             <ul>
               {#each report.name_collisions as collision (collision.account_id)}
                 <li>
-                  {collision.name} — {collision.kind} account #{collision.account_id}
+                  {t('pluggy.collisionLine', {
+                    name: collision.name,
+                    kind: t(`kind.${collision.kind}`),
+                    id: collision.account_id,
+                  })}
                 </li>
               {/each}
             </ul>
           </div>
         {/if}
         {#if report.skipped.length > 0}
-          <h3>Skipped transactions</h3>
+          <h3>{t('pluggy.skippedTransactions')}</h3>
           <div class="card flush">
             <table>
               <thead>
                 <tr>
-                  <th>Date</th>
-                  <th>Description</th>
-                  <th>Counterparty</th>
-                  <th>Amount</th>
-                  <th>Reason</th>
+                  <th>{t('common.date')}</th>
+                  <th>{t('common.description')}</th>
+                  <th>{t('pluggy.counterparty')}</th>
+                  <th>{t('common.amount')}</th>
+                  <th>{t('pluggy.reason')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -505,9 +479,11 @@
                     </td>
                     <td>
                       {#if entry.reason === 'pending'}
-                        <span class="badge b-danger">Pending</span>
+                        <span class="badge b-danger">
+                          {t('pluggy.reason.pending')}
+                        </span>
                       {:else}
-                        {skippedReasonLabels[entry.reason]}
+                        {t(`pluggy.reason.${entry.reason}`)}
                       {/if}
                     </td>
                   </tr>
@@ -536,8 +512,6 @@
   }
 
   .stack-form {
-    flex-direction: column;
-    align-items: stretch;
     box-sizing: border-box;
     max-width: 480px;
   }

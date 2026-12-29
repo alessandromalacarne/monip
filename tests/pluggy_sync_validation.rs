@@ -282,10 +282,12 @@ fn race_transaction(wallet_id: i64, external_id: i64) -> NewTransaction {
             NewLeg {
                 account_id: wallet_id,
                 amount_cents: -2590,
+                payment_method_id: None,
             },
             NewLeg {
                 account_id: external_id,
                 amount_cents: 2590,
+                payment_method_id: None,
             },
         ],
     }

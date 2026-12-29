@@ -3,6 +3,13 @@
   import { goto, invalidateAll } from '$app/navigation';
   import { page } from '$app/state';
   import { clearToken } from '../lib/token';
+  import {
+    getLocale,
+    setLocale,
+    SUPPORTED_LOCALES,
+    t,
+  } from '../lib/i18n/locale.svelte';
+  import type { Locale } from '../lib/i18n/locale.svelte';
   import type { Snippet } from 'svelte';
 
   let {
@@ -27,7 +34,7 @@
   {#if !isLogin}
     <nav>
       <a href="/" aria-current={page.url.pathname === '/' ? 'page' : undefined}>
-        Dashboard
+        {t('nav.dashboard')}
       </a>
       <a
         href="/transactions"
@@ -35,41 +42,55 @@
           ? 'page'
           : undefined}
       >
-        Transactions
+        {t('nav.transactions')}
       </a>
       {#if data.pluggyEnabled}
         <a
           href="/pluggy"
           aria-current={page.url.pathname === '/pluggy' ? 'page' : undefined}
         >
-          Pluggy
+          {t('nav.pluggy')}
         </a>
       {/if}
       <a
         href="/accounts"
         aria-current={page.url.pathname === '/accounts' ? 'page' : undefined}
       >
-        Accounts
+        {t('nav.accounts')}
       </a>
       <a
         href="/categories"
         aria-current={page.url.pathname === '/categories' ? 'page' : undefined}
       >
-        Categories
+        {t('nav.categories')}
       </a>
     </nav>
-    <div class="nav-actions">
+  {/if}
+  <div class="nav-actions">
+    <select
+      aria-label={t('common.language')}
+      value={getLocale()}
+      onchange={(event) => setLocale(event.currentTarget.value as Locale)}
+    >
+      {#each SUPPORTED_LOCALES as locale (locale)}
+        <option value={locale}>
+          {locale === 'en' ? 'English' : 'Português (BR)'}
+        </option>
+      {/each}
+    </select>
+    {#if !isLogin}
       <a
         class="nav-cta"
         href="/operation"
-        aria-label="Operation"
+        aria-label={t('nav.operation')}
         aria-current={page.url.pathname === '/operation' ? 'page' : undefined}
       >
-        <span aria-hidden="true">⚡</span> Operation
+        <span aria-hidden="true">⚡</span>
+        {t('nav.operation')}
       </a>
-      <button type="button" onclick={logout}>Log out</button>
-    </div>
-  {/if}
+      <button type="button" onclick={logout}>{t('nav.logout')}</button>
+    {/if}
+  </div>
 </header>
 
 <main>

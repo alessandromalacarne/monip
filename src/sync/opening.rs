@@ -285,10 +285,12 @@ async fn post_savings_delta(
             NewLeg {
                 account_id,
                 amount_cents: adjustment_cents,
+                payment_method_id: None,
             },
             NewLeg {
                 account_id: equity_account_id,
                 amount_cents: checked_neg(adjustment_cents)?,
+                payment_method_id: None,
             },
         ],
     };
@@ -351,10 +353,12 @@ pub(super) async fn build_opening_transaction(
             NewLeg {
                 account_id: wallet_account_id,
                 amount_cents,
+                payment_method_id: None,
             },
             NewLeg {
                 account_id: equity_account_id,
                 amount_cents: checked_neg(amount_cents)?,
+                payment_method_id: None,
             },
         ],
     })

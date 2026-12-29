@@ -9,6 +9,8 @@ import type {
   NewTransaction,
   OpeningBalancePayload,
   OpeningBalanceReport,
+  PaymentMethod,
+  PaymentMethodPayload,
   PluggyAccount,
   PluggyCredentials,
   SyncPayload,
@@ -54,63 +56,72 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await response.json()) as T;
 }
 
+function post<T>(path: string, payload: unknown): Promise<T> {
+  return request<T>(path, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+function put<T>(path: string, payload: unknown): Promise<T> {
+  return request<T>(path, { method: 'PUT', body: JSON.stringify(payload) });
+}
+
+function del(path: string): Promise<void> {
+  return request<void>(path, { method: 'DELETE' });
+}
+
 export const api = {
   listAccounts(): Promise<Account[]> {
     return request<Account[]>('/api/accounts');
   },
   createAccount(payload: AccountPayload): Promise<Account> {
-    return request<Account>('/api/accounts', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return post<Account>('/api/accounts', payload);
   },
   updateAccount(id: number, payload: AccountPayload): Promise<Account> {
-    return request<Account>(`/api/accounts/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    return put<Account>(`/api/accounts/${id}`, payload);
   },
   deleteAccount(id: number): Promise<void> {
-    return request<void>(`/api/accounts/${id}`, { method: 'DELETE' });
+    return del(`/api/accounts/${id}`);
   },
   listCategories(): Promise<Category[]> {
     return request<Category[]>('/api/categories');
   },
   createCategory(payload: CategoryPayload): Promise<Category> {
-    return request<Category>('/api/categories', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return post<Category>('/api/categories', payload);
   },
   updateCategory(id: number, payload: CategoryPayload): Promise<Category> {
-    return request<Category>(`/api/categories/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(payload),
-    });
+    return put<Category>(`/api/categories/${id}`, payload);
   },
   deleteCategory(id: number): Promise<void> {
-    return request<void>(`/api/categories/${id}`, { method: 'DELETE' });
+    return del(`/api/categories/${id}`);
+  },
+  listPaymentMethods(): Promise<PaymentMethod[]> {
+    return request<PaymentMethod[]>('/api/payment-methods');
+  },
+  createPaymentMethod(payload: PaymentMethodPayload): Promise<PaymentMethod> {
+    return post<PaymentMethod>('/api/payment-methods', payload);
+  },
+  updatePaymentMethod(
+    id: number,
+    payload: PaymentMethodPayload,
+  ): Promise<PaymentMethod> {
+    return put<PaymentMethod>(`/api/payment-methods/${id}`, payload);
+  },
+  deletePaymentMethod(id: number): Promise<void> {
+    return del(`/api/payment-methods/${id}`);
   },
   listTransactions(): Promise<Transaction[]> {
     return request<Transaction[]>('/api/transactions');
   },
   createTransaction(transaction: NewTransaction): Promise<Transaction> {
-    return request<Transaction>('/api/transactions', {
-      method: 'POST',
-      body: JSON.stringify(transaction),
-    });
+    return post<Transaction>('/api/transactions', transaction);
   },
   updateTransaction(
     id: number,
     transaction: NewTransaction,
   ): Promise<Transaction> {
-    return request<Transaction>(`/api/transactions/${id}`, {
-      method: 'PUT',
-      body: JSON.stringify(transaction),
-    });
+    return put<Transaction>(`/api/transactions/${id}`, transaction);
   },
   deleteTransaction(id: number): Promise<void> {
-    return request<void>(`/api/transactions/${id}`, { method: 'DELETE' });
+    return del(`/api/transactions/${id}`);
   },
   getDashboard(from?: string, to?: string): Promise<Dashboard> {
     const params = new URLSearchParams();
@@ -123,23 +134,14 @@ export const api = {
     return request<Features>('/api/features');
   },
   listPluggyAccounts(credentials: PluggyCredentials): Promise<PluggyAccount[]> {
-    return request<PluggyAccount[]>('/api/pluggy/accounts', {
-      method: 'POST',
-      body: JSON.stringify({ credentials }),
-    });
+    return post<PluggyAccount[]>('/api/pluggy/accounts', { credentials });
   },
   syncPluggy(payload: SyncPayload): Promise<SyncReport> {
-    return request<SyncReport>('/api/pluggy/sync', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return post<SyncReport>('/api/pluggy/sync', payload);
   },
   postPluggyOpeningBalance(
     payload: OpeningBalancePayload,
   ): Promise<OpeningBalanceReport> {
-    return request<OpeningBalanceReport>('/api/pluggy/opening-balance', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
+    return post<OpeningBalanceReport>('/api/pluggy/opening-balance', payload);
   },
 };

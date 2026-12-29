@@ -66,12 +66,12 @@ async function pressKey(key: string) {
 afterEach(() => cleanup());
 
 describe('OperationScreen amount entry', () => {
-  it('shows the amount as a full-screen entry field starting at 0,00', () => {
+  it('shows the amount as a full-screen entry field starting at 0.00', () => {
     setup();
     const input = screen.getByRole('textbox', {
       name: 'Amount',
     }) as HTMLInputElement;
-    expect(input.value).toBe('0,00');
+    expect(input.value).toBe('0.00');
     expect(
       (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
         .disabled,
@@ -85,14 +85,14 @@ describe('OperationScreen amount entry', () => {
     const input = screen.getByRole('textbox', {
       name: 'Amount',
     }) as HTMLInputElement;
-    expect(input.value).toBe('12,50');
+    expect(input.value).toBe('12.50');
     expect(
       (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
         .disabled,
     ).toBe(false);
 
     await press('Clear');
-    expect(input.value).toBe('0,00');
+    expect(input.value).toBe('0.00');
   });
 
   it('builds cents from physical keyboard digits when the field is not focused', async () => {
@@ -102,10 +102,10 @@ describe('OperationScreen amount entry', () => {
     const input = screen.getByRole('textbox', {
       name: 'Amount',
     }) as HTMLInputElement;
-    expect(input.value).toBe('12,50');
+    expect(input.value).toBe('12.50');
 
     await pressKey('Backspace');
-    expect(input.value).toBe('1,25');
+    expect(input.value).toBe('1.25');
   });
 
   it('ignores a typed amount above the maximum but accepts the maximum itself', async () => {
@@ -114,14 +114,14 @@ describe('OperationScreen amount entry', () => {
     const input = screen.getByRole('textbox', {
       name: 'Amount',
     }) as HTMLInputElement;
-    expect(input.value).toBe('0,00');
+    expect(input.value).toBe('0.00');
     expect(
       (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
         .disabled,
     ).toBe(true);
 
-    await typeAmount('99999999999'); // exactly R$ 999.999.999,99 in cents
-    expect(input.value).toBe('999.999.999,99');
+    await typeAmount('99999999999'); // exactly R$999,999,999.99 in cents
+    expect(input.value).toBe('999,999,999.99');
     expect(
       (screen.getByRole('button', { name: 'Continue' }) as HTMLButtonElement)
         .disabled,
@@ -357,10 +357,10 @@ describe('OperationScreen Escape key', () => {
     const input = screen.getByRole('textbox', {
       name: 'Amount',
     }) as HTMLInputElement;
-    expect(input.value).toBe('12,50'); // amount kept while walking back
+    expect(input.value).toBe('12.50'); // amount kept while walking back
 
     await pressKey('Escape');
-    expect(input.value).toBe('0,00');
+    expect(input.value).toBe('0.00');
   });
 
   it('Esc in the amount field clears the amount', async () => {
@@ -368,7 +368,7 @@ describe('OperationScreen Escape key', () => {
     await typeAmount('1250');
     const input = screen.getByRole('textbox', { name: 'Amount' });
     await fireEvent.keyDown(input, { key: 'Escape' });
-    expect((input as HTMLInputElement).value).toBe('0,00');
+    expect((input as HTMLInputElement).value).toBe('0.00');
   });
 
   it('Esc in the details description field goes back to To', async () => {
@@ -450,7 +450,7 @@ describe('OperationScreen search state and restart', () => {
     const input = screen.getByRole('textbox', {
       name: 'Amount',
     }) as HTMLInputElement;
-    expect(input.value).toBe('5,00');
+    expect(input.value).toBe('5.00');
   });
 
   it('clears the account search when moving between steps (#14)', async () => {
@@ -489,6 +489,6 @@ describe('OperationScreen search state and restart', () => {
     const input = screen.getByRole('textbox', {
       name: 'Amount',
     }) as HTMLInputElement;
-    expect(input.value).toBe('0,00');
+    expect(input.value).toBe('0.00');
   });
 });

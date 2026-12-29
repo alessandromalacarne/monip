@@ -1,10 +1,12 @@
 <script lang="ts">
-  import { goto, invalidateAll } from '$app/navigation';
   import { onMount } from 'svelte';
   import TransferForm from './TransferForm.svelte';
-  import { api, ApiError } from '../../lib/api';
+  import { api } from '../../lib/api';
+  import { formatMonthYear } from '../../lib/date';
+  import { errorMessage } from '../../lib/errors';
+  import { t } from '../../lib/i18n/locale.svelte';
   import { formatCents } from '../../lib/money';
-  import { clearToken } from '../../lib/token';
+  import { handleUnauthorized } from '../../lib/session';
   import type {
     Account,
     Category,
@@ -36,16 +38,6 @@
     new Map(accounts.map((account) => [account.id, account.kind])),
   );
 
-  async function handleUnauthorized(err: unknown): Promise<boolean> {
-    if (err instanceof ApiError && err.status === 401) {
-      clearToken();
-      await invalidateAll();
-      await goto('/login');
-      return true;
-    }
-    return false;
-  }
-
   async function loadAll() {
     loading = true;
     error = null;
@@ -57,8 +49,7 @@
       ]);
     } catch (err) {
       if (!(await handleUnauthorized(err))) {
-        error =
-          err instanceof Error ? err.message : 'Could not load transactions';
+        error = errorMessage(err, t('transactions.loadError'));
       }
     } finally {
       loading = false;
@@ -80,20 +71,6 @@
     };
   }
 
-  const monthNames = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
   const latestMonthKey = $derived(
     transactions.length > 0
       ? [...transactions]
@@ -102,9 +79,7 @@
       : '',
   );
   const monthLabel = $derived(
-    latestMonthKey
-      ? `${monthNames[Number(latestMonthKey.slice(5, 7)) - 1]} ${latestMonthKey.slice(0, 4)}`
-      : '',
+    latestMonthKey ? formatMonthYear(latestMonthKey) : '',
   );
   const visibleTransactions = $derived(
     transactions.filter((transaction) => {
@@ -160,8 +135,7 @@
       await api.deleteTransaction(id);
     } catch (err) {
       if (await handleUnauthorized(err)) return;
-      error =
-        err instanceof Error ? err.message : 'Could not delete transaction';
+      error = errorMessage(err, t('transactions.deleteError'));
       return;
     }
     confirmDeleteId = null;
@@ -171,32 +145,33 @@
 </script>
 
 <svelte:head>
-  <title>Monip — transactions</title>
+  <title>{t('transactions.title')}</title>
 </svelte:head>
 
 <div class="page-head">
   <div>
-    <h1 style="margin-bottom:4px">Transactions</h1>
+    <h1 style="margin-bottom:4px">{t('transactions.heading')}</h1>
     <p class="muted" style="margin:0">
-      Double-entry transfers — two balanced legs on different accounts.
+      {t('transactions.hint')}
     </p>
   </div>
   {#if !loading && !error && accounts.length >= 2 && !creating && !editing}
     <button class="btn-primary" type="button" onclick={() => (creating = true)}>
-      + New transfer
+      {t('transactions.newTransfer')}
     </button>
   {/if}
 </div>
 
 {#if loading}
-  <p>Loading…</p>
+  <p>{t('common.loading')}</p>
 {:else if error}
   <p class="error" role="alert">{error}</p>
 {:else}
   {#if accounts.length < 2}
     <p class="muted">
-      Add at least two accounts on the <a href="/accounts">Accounts page</a> first,
-      then transfers can be entered here.
+      {t('transactions.needAccountsBefore')}
+      <a href="/accounts">{t('common.accountsPage')}</a>
+      {t('transactions.needAccountsAfter')}
     </p>
   {:else if creating || editing}
     {#key editingId ?? 'new'}
@@ -214,7 +189,7 @@
   {/if}
 
   {#if transactions.length === 0}
-    <p class="muted">No transactions yet.</p>
+    <p class="muted">{t('transactions.empty')}</p>
   {:else}
     <div class="filters">
       <button
@@ -223,7 +198,7 @@
         aria-pressed={chip === 'all'}
         onclick={() => (chip = 'all')}
       >
-        All ({transactions.length})
+        {t('transactions.chipAll', { count: transactions.length })}
       </button>
       {#if monthLabel}
         <button
@@ -241,7 +216,7 @@
         aria-pressed={chip === 'wallets'}
         onclick={() => (chip = 'wallets')}
       >
-        Wallets
+        {t('transactions.chipWallets')}
       </button>
       <button
         type="button"
@@ -249,29 +224,33 @@
         aria-pressed={chip === 'external'}
         onclick={() => (chip = 'external')}
       >
-        External
+        {t('transactions.chipExternal')}
       </button>
       <label class="search-input">
-        <span class="visually-hidden">Search transactions</span>
+        <span class="visually-hidden">{t('transactions.searchLabel')}</span>
         <input
           type="search"
           bind:value={query}
-          placeholder="Search description or account…"
+          placeholder={t('transactions.searchPlaceholder')}
           autocomplete="off"
         />
       </label>
     </div>
     {#if visibleTransactions.length === 0}
-      <p class="muted">No transactions match your filters.</p>
+      <p class="muted">{t('transactions.noMatches')}</p>
     {:else}
       <div class="card flush">
         <div style="overflow-x:auto">
           <table>
             <thead>
               <tr>
-                <th>Date</th><th>Route</th><th>Description</th><th>
-                  Category
-                </th><th class="num">Amount</th><th>Actions</th>
+                <th>{t('common.date')}</th><th>
+                  {t('transactions.route')}
+                </th><th>{t('common.description')}</th><th>
+                  {t('common.category')}
+                </th><th class="num">{t('common.amount')}</th><th>
+                  {t('common.actions')}
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -312,7 +291,7 @@
                           confirmDeleteId = null;
                         }}
                       >
-                        Edit
+                        {t('common.edit')}
                       </button>
                       {#if confirmDeleteId === transaction.id}
                         <button
@@ -320,14 +299,14 @@
                           class="btn-sm danger"
                           onclick={() => remove(transaction.id)}
                         >
-                          Confirm delete
+                          {t('common.confirmDelete')}
                         </button>
                         <button
                           type="button"
                           class="btn-sm"
                           onclick={() => (confirmDeleteId = null)}
                         >
-                          Cancel
+                          {t('common.cancel')}
                         </button>
                       {:else}
                         <button
@@ -339,7 +318,7 @@
                             confirmDeleteId = transaction.id;
                           }}
                         >
-                          Delete
+                          {t('common.delete')}
                         </button>
                       {/if}
                     </div>
@@ -359,11 +338,5 @@
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-  }
-
-  .danger {
-    border-color: var(--error);
-    color: var(--error);
-    font-weight: 700;
   }
 </style>

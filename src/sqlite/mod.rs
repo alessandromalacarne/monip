@@ -8,6 +8,7 @@ use crate::error::StoreError;
 
 mod accounts;
 mod categories;
+mod payment_methods;
 #[cfg(feature = "pluggy")]
 mod sync;
 mod transactions;
@@ -46,12 +47,30 @@ async fn ensure_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     if transactions.is_empty() && legs.is_empty() {
         return Ok(());
     }
-    let has_category = transactions.iter().any(|c| c == "category_id");
-    let has_source = transactions.iter().any(|c| c == "source");
-    let has_external_id = transactions.iter().any(|c| c == "external_id");
-    let legs_have_category = legs.iter().any(|c| c == "category_id");
+    let has_category = has_column(&transactions, "category_id");
+    let has_source = has_column(&transactions, "source");
+    let has_external_id = has_column(&transactions, "external_id");
+    let legs_have_category = has_column(&legs, "category_id");
     let import_columns_consistent = has_source == has_external_id;
-    if has_category && !legs_have_category && import_columns_consistent {
+    // The payment-methods migrations add the table, the leg column and
+    // the card-rows table in step (v4: table+column, v5: card rows and
+    // no virtual column on the table); any other mix is half-migrated.
+    let payment_methods = table_columns(pool, "payment_methods").await?;
+    let payment_method_cards = table_columns(pool, "payment_method_cards").await?;
+    let payment_columns_consistent = matches!(
+        (
+            has_column(&legs, "payment_method_id"),
+            payment_methods.is_empty(),
+            payment_method_cards.is_empty(),
+            has_column(&payment_methods, "is_virtual"),
+        ),
+        (false, true, true, false) | (true, false, true, true) | (true, false, false, false)
+    );
+    if has_category
+        && !legs_have_category
+        && import_columns_consistent
+        && payment_columns_consistent
+    {
         return Ok(());
     }
     Err(unsupported_format())
@@ -61,8 +80,17 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let transactions = table_columns(pool, "transactions").await?;
     let legs = table_columns(pool, "legs").await?;
     let accounts = table_columns(pool, "accounts").await?;
+    let payment_methods = table_columns(pool, "payment_methods").await?;
+    let payment_method_cards = table_columns(pool, "payment_method_cards").await?;
     let pluggy_balances = table_columns(pool, "pluggy_balances").await?;
-    if has_supported_shape(&transactions, &legs, &accounts, &pluggy_balances) {
+    if has_supported_shape(
+        &transactions,
+        &legs,
+        &accounts,
+        &payment_methods,
+        &payment_method_cards,
+        &pluggy_balances,
+    ) {
         Ok(())
     } else {
         Err(unsupported_format())
@@ -73,23 +101,25 @@ fn has_supported_shape(
     transactions: &[String],
     legs: &[String],
     accounts: &[String],
+    payment_methods: &[String],
+    payment_method_cards: &[String],
     pluggy_balances: &[String],
 ) -> bool {
-    use std::collections::HashSet;
-    fn column_set(columns: &[String]) -> HashSet<&str> {
-        columns.iter().map(String::as_str).collect()
-    }
-    let transactions = column_set(transactions);
-    let legs = column_set(legs);
-    let accounts = column_set(accounts);
-    let pluggy_balances = column_set(pluggy_balances);
-    transactions.is_superset(
-        &["category_id", "source", "external_id"]
-            .into_iter()
-            .collect(),
-    ) && !legs.contains("category_id")
-        && accounts.contains("parent_account_id")
-        && pluggy_balances.contains("balance_cents")
+    has_columns(transactions, &["category_id", "source", "external_id"])
+        && !has_column(legs, "category_id")
+        && has_column(accounts, "parent_account_id")
+        && has_column(legs, "payment_method_id")
+        && has_columns(payment_methods, &["account_id", "kind", "identifier"])
+        && has_columns(payment_method_cards, &["payment_method_id", "is_virtual"])
+        && has_column(pluggy_balances, "balance_cents")
+}
+
+fn has_column(columns: &[String], name: &str) -> bool {
+    columns.iter().any(|column| column == name)
+}
+
+fn has_columns(columns: &[String], required: &[&str]) -> bool {
+    required.iter().all(|name| has_column(columns, name))
 }
 
 async fn table_columns(pool: &SqlitePool, table: &str) -> Result<Vec<String>, sqlx::Error> {

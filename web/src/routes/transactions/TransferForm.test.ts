@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import TransferForm from './TransferForm.svelte';
+import { setLocale } from '../../lib/i18n/locale.svelte';
 import type { Account, NewTransaction } from '../../lib/types';
 
 const accounts: Account[] = [
@@ -9,7 +10,10 @@ const accounts: Account[] = [
   { id: 2, name: 'Padaria', kind: 'external', parent_account_id: null },
 ];
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  setLocale('en');
+});
 
 describe('TransferForm', () => {
   it('submits amount/from/to as two internally derived signed legs', async () => {
@@ -24,7 +28,7 @@ describe('TransferForm', () => {
       },
     });
 
-    const amount = screen.getByPlaceholderText('0,00');
+    const amount = screen.getByPlaceholderText('0.00');
     await fireEvent.input(amount, { target: { value: '12,50' } });
 
     const submit = screen.getByRole('button', { name: 'Add transfer' });
@@ -56,5 +60,31 @@ describe('TransferForm', () => {
 
     const submit = screen.getByRole('button', { name: 'Add transfer' });
     expect((submit as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe('TransferForm i18n', () => {
+  it('renders in pt-BR and reacts to a locale switch', async () => {
+    setLocale('pt-BR');
+    render(TransferForm, {
+      props: {
+        accounts,
+        categories: [],
+        initial: null,
+        onSubmit: vi.fn(async (_tx: NewTransaction) => {}),
+        onCancel: vi.fn(),
+      },
+    });
+
+    expect(screen.getByPlaceholderText('0,00')).toBeTruthy();
+    expect(
+      screen.getByRole('button', { name: 'Adicionar transferência' }),
+    ).toBeTruthy();
+
+    setLocale('en');
+    expect(
+      await screen.findByRole('button', { name: 'Add transfer' }),
+    ).toBeTruthy();
+    expect(screen.getByPlaceholderText('0.00')).toBeTruthy();
   });
 });

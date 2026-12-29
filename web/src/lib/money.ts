@@ -1,21 +1,53 @@
-const formatter = new Intl.NumberFormat('pt-BR', {
-  style: 'currency',
-  currency: 'BRL',
-});
+import { getLocale } from './i18n/locale.svelte';
+import type { Locale } from './i18n/locale.svelte';
 
-const decimalFormatter = new Intl.NumberFormat('pt-BR', {
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+const currencyFormatters = new Map<Locale, Intl.NumberFormat>();
+const decimalFormatters = new Map<Locale, Intl.NumberFormat>();
 
-/** Format integer cents as BRL, e.g. 123456 -> "R$ 1.234,56". */
-export function formatCents(cents: number): string {
-  return formatter.format(cents / 100);
+function currencyFormatter(locale: Locale): Intl.NumberFormat {
+  let formatter = currencyFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      style: 'currency',
+      currency: 'BRL',
+    });
+    currencyFormatters.set(locale, formatter);
+  }
+  return formatter;
 }
 
-/** Render integer cents as a plain decimal input value, e.g. -123456 -> "-1.234,56". */
-export function centsToDecimalInput(cents: number): string {
-  return decimalFormatter.format(cents / 100);
+function decimalFormatter(locale: Locale): Intl.NumberFormat {
+  let formatter = decimalFormatters.get(locale);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(locale, {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+    decimalFormatters.set(locale, formatter);
+  }
+  return formatter;
+}
+
+/**
+ * Format integer cents as BRL in the active UI locale (or an explicit one),
+ * e.g. 123456 -> "R$ 1.234,56" in pt-BR and "BRL 1,234.56" in English.
+ */
+export function formatCents(
+  cents: number,
+  locale: Locale = getLocale(),
+): string {
+  return currencyFormatter(locale).format(cents / 100);
+}
+
+/**
+ * Render integer cents as a plain decimal input value in the active UI
+ * locale (or an explicit one), e.g. -123456 -> "-1.234,56" in pt-BR.
+ */
+export function centsToDecimalInput(
+  cents: number,
+  locale: Locale = getLocale(),
+): string {
+  return decimalFormatter(locale).format(cents / 100);
 }
 
 const GROUPED_INTEGER = /^\d{1,3}(\.\d{3})+$/;
@@ -68,9 +100,10 @@ function parseUnsigned(rest: string): AmountDigits | null {
 
 /**
  * Parse a user-typed amount into integer cents, or null when invalid.
- * Accepts pt-BR ("1.234,56", "12,5") and plain ("12.50", "12") input,
- * with an optional leading sign. More than two decimal places is
- * rejected rather than rounded, so cents stay exact.
+ * Accepts pt-BR ("1.234,56", "12,5") and English ("12.50", "12") input
+ * regardless of the active locale, with an optional leading sign. More
+ * than two decimal places is rejected rather than rounded, so cents
+ * stay exact.
  */
 export function parseToCents(value: string): number | null {
   const rest = value.trim().replace(/\u00A0/g, '');

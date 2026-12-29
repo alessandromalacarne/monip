@@ -436,9 +436,9 @@ describe('pluggy +page opening balance', () => {
         name: 'Balance check against Pluggy',
       }),
     ).toBeTruthy();
-    expect(document.body.textContent).toContain('200,00');
-    expect(document.body.textContent).toContain('74,10');
-    expect(document.body.textContent).toContain('125,90');
+    expect(document.body.textContent).toContain('200.00');
+    expect(document.body.textContent).toContain('74.10');
+    expect(document.body.textContent).toContain('125.90');
     // Posting is never automatic: nothing was sent before the click.
     expect(postPluggyOpeningBalance).not.toHaveBeenCalled();
 

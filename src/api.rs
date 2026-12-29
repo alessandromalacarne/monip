@@ -2,7 +2,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use axum::extract::{FromRequest, Request, State};
-use axum::http::header;
+use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::get;
@@ -14,6 +14,9 @@ use crate::account::AccountStore;
 use crate::category::CategoryStore;
 use crate::dashboard::{DashboardState, router as dashboard_router};
 use crate::error::AppError;
+use crate::payment_method::{
+    PaymentMethodState, PaymentMethodStore, router as payment_method_router,
+};
 #[cfg(feature = "pluggy")]
 use crate::sync::{PluggySync, router as sync_router};
 use crate::transaction::TransactionStore;
@@ -24,6 +27,7 @@ pub struct AppState {
     accounts: Arc<dyn AccountStore>,
     categories: Arc<dyn CategoryStore>,
     transactions: Arc<dyn TransactionStore>,
+    payment_methods: Arc<dyn PaymentMethodStore>,
     token: Arc<String>,
     web_dir: String,
     #[cfg(feature = "pluggy")]
@@ -35,12 +39,14 @@ impl AppState {
         accounts: Arc<dyn AccountStore>,
         categories: Arc<dyn CategoryStore>,
         transactions: Arc<dyn TransactionStore>,
+        payment_methods: Arc<dyn PaymentMethodStore>,
         token: String,
     ) -> Self {
         Self {
             accounts,
             categories,
             transactions,
+            payment_methods,
             token: Arc::new(token),
             web_dir: "web/dist".to_string(),
             #[cfg(feature = "pluggy")]
@@ -77,6 +83,20 @@ where
     }
 }
 
+/// A fetched record as JSON, or the resource's 404.
+pub(crate) fn found<T>(value: Option<T>, message: String) -> Result<Json<T>, AppError> {
+    value.map(Json).ok_or_else(|| AppError::not_found(message))
+}
+
+/// A deletion's 204, or the resource's 404 when nothing was deleted.
+pub(crate) fn deleted(was_deleted: bool, message: String) -> Result<StatusCode, AppError> {
+    if was_deleted {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(AppError::not_found(message))
+    }
+}
+
 pub fn router(state: AppState) -> Router {
     let web_dir = state.web_dir.clone();
     #[allow(unused_mut)] // only mutated when the pluggy feature merges its routes below
@@ -84,6 +104,10 @@ pub fn router(state: AppState) -> Router {
         .merge(account::router(state.accounts.clone()))
         .merge(category::router(state.categories.clone()))
         .merge(transaction::router(state.transactions.clone()))
+        .merge(payment_method_router(PaymentMethodState {
+            payment_methods: state.payment_methods.clone(),
+            accounts: state.accounts.clone(),
+        }))
         .merge(dashboard_router(DashboardState {
             accounts: state.accounts.clone(),
             categories: state.categories.clone(),

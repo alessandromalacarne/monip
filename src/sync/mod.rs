@@ -548,10 +548,12 @@ fn new_imported_transaction(
             NewLeg {
                 account_id: wallet_account_id,
                 amount_cents,
+                payment_method_id: None,
             },
             NewLeg {
                 account_id: external_account_id,
                 amount_cents: -amount_cents,
+                payment_method_id: None,
             },
         ],
     }

@@ -2,6 +2,7 @@
   import { goto, invalidateAll } from '$app/navigation';
   import { api, ApiError } from '../../lib/api';
   import { clearToken, saveToken } from '../../lib/token';
+  import { t } from '../../lib/i18n/locale.svelte';
 
   let token = $state('');
   let error = $state<string | null>(null);
@@ -12,7 +13,7 @@
     error = null;
     const value = token.trim();
     if (!value) {
-      error = 'Token is required';
+      error = t('login.tokenRequired');
       return;
     }
     submitting = true;
@@ -24,10 +25,10 @@
       submitting = false;
       error =
         err instanceof ApiError && err.status === 401
-          ? 'Invalid token'
+          ? t('login.invalidToken')
           : err instanceof Error
             ? err.message
-            : 'Could not validate token';
+            : t('login.validateError');
       return;
     }
     await invalidateAll();
@@ -36,18 +37,19 @@
 </script>
 
 <svelte:head>
-  <title>Monip — enter token</title>
+  <title>{t('login.title')}</title>
 </svelte:head>
 
-<h1>Enter token</h1>
+<h1>{t('login.heading')}</h1>
 <p class="muted">
-  Paste the <code>MONIP_TOKEN</code> configured on the server. It is stored only in
-  this browser.
+  {t('login.hintBefore')}
+  <code>MONIP_TOKEN</code>
+  {t('login.hintAfter')}
 </p>
 
 <form onsubmit={submit}>
   <label>
-    Token
+    {t('login.tokenLabel')}
     <input
       type="password"
       autocomplete="current-password"
@@ -56,7 +58,7 @@
       required
     />
   </label>
-  <button type="submit" disabled={submitting}>Log in</button>
+  <button type="submit" disabled={submitting}>{t('login.submit')}</button>
 </form>
 
 {#if error}

@@ -99,13 +99,19 @@ impl HttpPluggyClient {
         Ok(parsed.api_key)
     }
 
+    fn page_url(&self, path: &str, query: &[(&str, &str)]) -> Result<reqwest::Url, PluggyError> {
+        let mut url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
+            .map_err(|err| PluggyError::Upstream(format!("invalid pluggy url: {err}")))?;
+        url.query_pairs_mut().extend_pairs(query.iter().copied());
+        Ok(url)
+    }
+
     async fn get_json<T: serde::de::DeserializeOwned>(
         &self,
         credentials: &PluggyCredentials,
         path: &str,
     ) -> Result<T, PluggyError> {
-        let url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
-            .map_err(|err| PluggyError::Upstream(format!("invalid pluggy url: {err}")))?;
+        let url = self.page_url(path, &[])?;
         self.get_json_url(credentials, url, &format!("GET {path}"))
             .await
     }
@@ -116,9 +122,7 @@ impl HttpPluggyClient {
         path: &str,
         query: &[(&str, &str)],
     ) -> Result<T, PluggyError> {
-        let mut url = reqwest::Url::parse(&format!("{}{}", self.base_url, path))
-            .map_err(|err| PluggyError::Upstream(format!("invalid pluggy url: {err}")))?;
-        url.query_pairs_mut().extend_pairs(query.iter().copied());
+        let url = self.page_url(path, query)?;
         self.get_json_url(credentials, url, &format!("GET {path}"))
             .await
     }
