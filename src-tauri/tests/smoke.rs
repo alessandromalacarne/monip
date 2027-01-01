@@ -230,12 +230,18 @@ fn wait_for_port(cleanup: &mut Cleanup, log_path: &Path) -> u16 {
 
 fn assert_token_gate(port: u16, data_dir: &Path) -> String {
     let health = http_get(port, "/health", None).expect("GET /health");
-    assert!(health.contains("200"), "health not ok: {health}");
-    assert!(health.contains("\"ok\""), "health body: {health}");
+    assert!(
+        health.starts_with("HTTP/1.1 200"),
+        "health not ok: {health}"
+    );
+    assert!(
+        health.contains("{\"status\":\"ok\"}"),
+        "health body: {health}"
+    );
 
     let unauthenticated = http_get(port, "/api/accounts", None).expect("GET without token");
     assert!(
-        unauthenticated.contains("401"),
+        unauthenticated.starts_with("HTTP/1.1 401"),
         "expected 401 without token: {unauthenticated}"
     );
 
@@ -246,12 +252,12 @@ fn assert_token_gate(port: u16, data_dir: &Path) -> String {
     assert!(!token.is_empty());
     let authenticated = http_get(port, "/api/accounts", Some(&token)).expect("GET with token");
     assert!(
-        authenticated.contains("200"),
+        authenticated.starts_with("HTTP/1.1 200"),
         "expected 200 with token: {authenticated}"
     );
 
     let root = http_get(port, "/", None).expect("GET /");
-    assert!(root.contains("200"), "root not ok: {root}");
+    assert!(root.starts_with("HTTP/1.1 200"), "root not ok: {root}");
     assert!(
         root.to_ascii_lowercase().contains("<html"),
         "root should serve the UI shell: {root}"
