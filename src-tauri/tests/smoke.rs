@@ -2,7 +2,8 @@
 //! server, and prove the token gate behaves (401 without the per-install
 //! token, 200 with it) and that the token was injected into the
 //! window's localStorage. Needs a display: uses $DISPLAY when set, else
-//! spawns Xvfb when available, else skips. Unix only — the Windows and
+//! spawns Xvfb when available, else uses $WAYLAND_DISPLAY; with none
+//! available the test fails — it never skips. Unix only — the Windows and
 //! macOS CI legs compile-check the crate without running it.
 #![cfg(unix)]
 
@@ -96,31 +97,40 @@ fn spawn_xvfb(cleanup: &mut Cleanup) -> Option<Vec<(String, String)>> {
         if socket.exists() {
             continue;
         }
-        let mut child = Command::new(&xvfb)
+        let mut child = match Command::new(&xvfb)
             .args([&format!(":{n}"), "-screen", "0", "1280x800x24"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
-            .ok()?;
+        {
+            Ok(child) => child,
+            Err(_) => continue,
+        };
         let deadline = Instant::now() + Duration::from_secs(10);
+        let mut started = false;
         while Instant::now() < deadline {
             if socket.exists() {
-                cleanup.xvfb = Some(child);
-                return Some(vec![
-                    ("DISPLAY".to_string(), format!(":{n}")),
-                    ("GDK_BACKEND".to_string(), "x11".to_string()),
-                ]);
+                started = true;
+                break;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
+        if started {
+            cleanup.xvfb = Some(child);
+            return Some(vec![
+                ("DISPLAY".to_string(), format!(":{n}")),
+                ("GDK_BACKEND".to_string(), "x11".to_string()),
+            ]);
+        }
         let _ = child.kill();
-        return None;
+        let _ = child.wait();
     }
     None
 }
 
 /// Ensure a display exists for the child. Returns (env assignments for
-/// the child, Xvfb child to clean up). None means: skip the test.
+/// the child, Xvfb child to clean up). None means no display could be
+/// provided — the caller fails the test (this suite never skips).
 fn ensure_display(cleanup: &mut Cleanup) -> Option<Vec<(String, String)>> {
     if std::env::var_os("DISPLAY").is_some_and(|v| !v.is_empty()) {
         return Some(Vec::new());
@@ -372,8 +382,7 @@ fn desktop_binary_serves_embedded_server_behind_token_gate() {
         home: home.clone(),
     };
     let Some(display_env) = ensure_display(&mut cleanup) else {
-        eprintln!("skipping desktop smoke test: no display and no Xvfb");
-        return;
+        panic!("smoke test requires a display: set DISPLAY or WAYLAND_DISPLAY, or install Xvfb");
     };
     let (bus_address, dbus_pid) = start_session_bus();
     cleanup.dbus_pid = dbus_pid;
