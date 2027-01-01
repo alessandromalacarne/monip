@@ -1,6 +1,7 @@
 //! Smoke test: launch the real desktop binary, wait for its embedded
 //! server, and prove the token gate behaves (401 without the per-install
-//! token, 200 with it). Needs a display: uses $DISPLAY when set, else
+//! token, 200 with it) and that the token was injected into the
+//! window's localStorage. Needs a display: uses $DISPLAY when set, else
 //! spawns Xvfb when available, else skips. Unix only — the Windows and
 //! macOS CI legs compile-check the crate without running it.
 #![cfg(unix)]
@@ -217,7 +218,7 @@ fn wait_for_port(cleanup: &mut Cleanup, log_path: &Path) -> u16 {
     panic!("embedded server never listened:\n{log}")
 }
 
-fn assert_token_gate(port: u16, data_dir: &Path) {
+fn assert_token_gate(port: u16, data_dir: &Path) -> String {
     let health = http_get(port, "/health", None).expect("GET /health");
     assert!(health.contains("200"), "health not ok: {health}");
     assert!(health.contains("\"ok\""), "health body: {health}");
@@ -252,6 +253,97 @@ fn assert_token_gate(port: u16, data_dir: &Path) {
         root.contains("_app/immutable"),
         "root should serve the real built UI, not the placeholder: {root}"
     );
+    token
+}
+
+/// Prove the token initialization script actually ran in the launched
+/// window: the `monip:token` key/value pair must appear in the
+/// WebView's persisted localStorage under the app-data dir. The token
+/// *file* is not under a localStorage path, so a pass can only come
+/// from the page's JS having written it. An external test process
+/// cannot eval in the window
+/// (no IPC handle; the WebKit inspector server does not answer
+/// list/eval requests from outside), so this asserts on persisted
+/// storage instead. WebKit encodings differ by version (UTF-16LE in
+/// the sqlite backend, UTF-8 or UTF-16 in LevelDB backends), so raw
+/// bytes are searched for both encodings, polling briefly for flush.
+fn assert_token_present_in_webview_storage(data_dir: &Path, token: &str) {
+    let utf8 = token.as_bytes();
+    let utf16: Vec<u8> = token.encode_utf16().flat_map(u16::to_le_bytes).collect();
+    let key_utf8 = b"monip:token".as_slice();
+    let key_utf16: Vec<u8> = "monip:token"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if storage_contains_token_pair(data_dir, key_utf8, &key_utf16, utf8, &utf16) {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "injected token never appeared under 'monip:token' in WebView localStorage under {}",
+            data_dir.display()
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+}
+
+/// Whether some localStorage backing file holds both the key and the
+/// token value. Restricting to localStorage paths keeps the cached JS
+/// bundle (which contains the key string as code) from satisfying the
+/// key half, and requiring both halves in one file proves the pair was
+/// actually stored — a wrong-key write leaves only the value behind.
+fn storage_contains_token_pair(
+    dir: &Path,
+    key_utf8: &[u8],
+    key_utf16: &[u8],
+    value_utf8: &[u8],
+    value_utf16: &[u8],
+) -> bool {
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let entries = match std::fs::read_dir(&current) {
+            Ok(entries) => entries,
+            Err(_) => continue,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let path_text = path.to_string_lossy().to_lowercase();
+            if !path_text.contains("localstorage") && !path_text.contains("databases") {
+                continue;
+            }
+            let is_small_file = entry
+                .metadata()
+                .map(|metadata| metadata.is_file() && metadata.len() <= 8 * 1024 * 1024)
+                .unwrap_or(false);
+            if !is_small_file {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let has_key =
+                contains_slice(&bytes, key_utf8) || contains_slice(&bytes, key_utf16);
+            let has_value =
+                contains_slice(&bytes, value_utf8) || contains_slice(&bytes, value_utf16);
+            if has_key && has_value {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn contains_slice(haystack: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty()
+        && haystack
+            .windows(needle.len())
+            .any(|window| window == needle)
 }
 
 #[test]
@@ -275,5 +367,6 @@ fn desktop_binary_serves_embedded_server_behind_token_gate() {
     cleanup.child = Some(child);
     let port = wait_for_port(&mut cleanup, &log_path);
     let data_dir = home.join(".local/share/com.alessandromalacarne.monip");
-    assert_token_gate(port, &data_dir);
+    let token = assert_token_gate(port, &data_dir);
+    assert_token_present_in_webview_storage(&data_dir, &token);
 }
