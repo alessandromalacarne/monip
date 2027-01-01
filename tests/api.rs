@@ -12,6 +12,50 @@ async fn health_is_public() {
     assert_eq!(body, Some(json!({ "status": "ok" })));
 }
 
+/// With the `pluggy` feature on, an empty `client_id` must reach
+/// credential validation (`422 "pluggy client_id must not be empty"`)
+/// before any upstream call — that proves the sync service was
+/// attached by `build_app_state*`. With sync missing the same request
+/// fails earlier with `422 "pluggy is not configured"`; without the
+/// feature the route does not exist (`404`).
+async fn assert_pluggy_sync_attached(app: axum::Router) {
+    use axum::body::{Body, to_bytes};
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let payload = json!({
+        "credentials": {
+            "client_id": "",
+            "client_secret": "dummy-secret",
+            "item_id": "item-dummy",
+        },
+    });
+    let response = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/pluggy/accounts")
+                .header("authorization", "Bearer dummy-token")
+                .header("content-type", "application/json")
+                .body(Body::from(payload.to_string()))
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+    let status = response.status();
+    let bytes = to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("collect body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json body");
+
+    if cfg!(feature = "pluggy") {
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+        assert_eq!(body["error"], json!("pluggy client_id must not be empty"));
+    } else {
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
+}
+
 #[tokio::test]
 async fn build_app_state_wires_a_working_router() {
     use axum::body::Body;
@@ -32,6 +76,7 @@ async fn build_app_state_wires_a_working_router() {
         .await
         .expect("build app state");
     let app = monip::api::router(state);
+    let pluggy_app = app.clone();
 
     let response = app
         .oneshot(
@@ -45,6 +90,7 @@ async fn build_app_state_wires_a_working_router() {
         .expect("response");
 
     assert_eq!(response.status(), StatusCode::OK);
+    assert_pluggy_sync_attached(pluggy_app).await;
 }
 
 #[tokio::test]
@@ -70,6 +116,7 @@ async fn app_state_with_store_wires_a_working_router() {
     let state =
         monip::app::build_app_state_with_store(&config, store).expect("build app state from store");
     let app = monip::api::router(state);
+    let pluggy_app = app.clone();
 
     let response = app
         .oneshot(
@@ -83,6 +130,7 @@ async fn app_state_with_store_wires_a_working_router() {
         .expect("response");
 
     assert_eq!(response.status(), StatusCode::OK);
+    assert_pluggy_sync_attached(pluggy_app).await;
 }
 
 #[tokio::test]
