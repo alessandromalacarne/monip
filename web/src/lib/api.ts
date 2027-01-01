@@ -18,6 +18,24 @@ import type {
   Transaction,
 } from './types';
 
+declare global {
+  interface Window {
+    /**
+     * API origin override, set before the app loads (e.g. by a desktop
+     * shell pointing at a server on another origin). Unset or empty
+     * means same-origin relative paths.
+     */
+    __MONIP_API_BASE__?: string;
+  }
+}
+
+function apiBase(): string {
+  if (typeof window === 'undefined') {
+    return '';
+  }
+  return (window.__MONIP_API_BASE__ ?? '').replace(/\/+$/, '');
+}
+
 export class ApiError extends Error {
   readonly status: number;
 
@@ -38,7 +56,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
     headers.set('Content-Type', 'application/json');
   }
 
-  const response = await fetch(path, { ...init, headers });
+  const response = await fetch(`${apiBase()}${path}`, { ...init, headers });
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const message =
