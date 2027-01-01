@@ -22,14 +22,17 @@ Requires these environment variables (only the first is mandatory):
 | --------------------------- | -------- | ------------------------ | ------------------------------------------------ |
 | `MONIP_TOKEN`               | yes      | —                        | Bearer token for `/api/*`                        |
 | `MONIP_BIND`                | no       | `127.0.0.1:3000`         | Listen address                                   |
-| `MONIP_DATABASE_URL`        | no       | `sqlite://monip.db`      | SQLite database URL                              |
+| `MONIP_DATABASE_URL`        | no       | `~/.config/monip/monip.db` | SQLite database URL (honours absolute `XDG_CONFIG_HOME`; with neither `XDG_CONFIG_HOME` nor `HOME` set to an absolute path and no `MONIP_DATABASE_URL`, the server refuses to start) |
 | `MONIP_WEB_DIR`             | no       | `web/dist`               | Built web UI directory                           |
 | `MONIP_PLUGGY_BASE_URL`     | no       | `https://api.pluggy.ai`  | Pluggy API base URL (server-side only; Pluggy credentials are supplied by the client per request — see Pluggy sync) |
 
 The server refuses to start without a non-empty `MONIP_TOKEN`. The SQLite
-file is created if missing, and the versioned migrations in `migrations/`
+file — and its parent directory, e.g. `~/.config/monip/` — is created if
+missing, and the versioned migrations in `migrations/`
 are applied on startup (tracked in `_sqlx_migrations`); a database whose
 shape matches no supported version is rejected with recreate guidance.
+A `./monip.db` from before this default existed is no longer opened —
+move it into `~/.config/monip/` or point `MONIP_DATABASE_URL` at it.
 
 ## Web UI
 

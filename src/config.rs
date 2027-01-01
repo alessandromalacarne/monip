@@ -31,8 +31,19 @@ impl Config {
             return Err("MONIP_TOKEN must not be empty".to_string());
         }
         let bind = env::var("MONIP_BIND").unwrap_or_else(|_| "127.0.0.1:3000".to_string());
-        let database_url =
-            env::var("MONIP_DATABASE_URL").unwrap_or_else(|_| "sqlite://monip.db".to_string());
+        let database_url = match env::var("MONIP_DATABASE_URL") {
+            Ok(url) => url,
+            Err(_) => default_database_url_from(
+                env::var("XDG_CONFIG_HOME").ok().as_deref(),
+                env::var("HOME").ok().as_deref(),
+            )
+            .ok_or_else(|| {
+                "MONIP_DATABASE_URL is not set and neither XDG_CONFIG_HOME nor HOME \
+                 is set to an absolute path, so the default database path under \
+                 ~/.config/monip cannot be determined"
+                    .to_string()
+            })?,
+        };
         let web_dir = env::var("MONIP_WEB_DIR").unwrap_or_else(|_| "web/dist".to_string());
         let pluggy_base_url = non_empty_var("MONIP_PLUGGY_BASE_URL")
             .unwrap_or_else(|| "https://api.pluggy.ai".to_string())
@@ -48,6 +59,28 @@ impl Config {
     }
 }
 
+/// Default database URL when `MONIP_DATABASE_URL` is unset: `monip.db`
+/// inside the `monip` config directory — `$XDG_CONFIG_HOME/monip` when
+/// `XDG_CONFIG_HOME` is an absolute path, otherwise
+/// `$HOME/.config/monip`. Returns `None` when neither is an absolute
+/// path (the caller then refuses to start) — there is deliberately no
+/// `./monip.db` fallback, so the ledger never silently lands in the
+/// working directory. The parent directory and file are created on
+/// connect (see `SqliteStore::connect`).
+fn default_database_url_from(xdg_config_home: Option<&str>, home: Option<&str>) -> Option<String> {
+    let config_dir = match xdg_config_home {
+        Some(value) if std::path::Path::new(value).is_absolute() => std::path::PathBuf::from(value),
+        _ => match home {
+            Some(value) if std::path::Path::new(value).is_absolute() => {
+                std::path::PathBuf::from(value).join(".config")
+            }
+            _ => return None,
+        },
+    };
+    let path = config_dir.join("monip").join("monip.db");
+    Some(format!("sqlite://{}", path.display()))
+}
+
 fn non_empty_var(name: &str) -> Option<String> {
     env::var(name)
         .ok()
@@ -58,6 +91,37 @@ fn non_empty_var(name: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_database_url_is_under_home_config_dir() {
+        assert_eq!(
+            default_database_url_from(None, Some("/home/dummy")),
+            Some("sqlite:///home/dummy/.config/monip/monip.db".to_string())
+        );
+    }
+
+    #[test]
+    fn default_database_url_prefers_xdg_config_home() {
+        assert_eq!(
+            default_database_url_from(Some("/tmp/dummy-config"), Some("/home/dummy")),
+            Some("sqlite:///tmp/dummy-config/monip/monip.db".to_string())
+        );
+        // A relative XDG_CONFIG_HOME is ignored, per the XDG spec.
+        assert_eq!(
+            default_database_url_from(Some("relative-config"), Some("/home/dummy")),
+            Some("sqlite:///home/dummy/.config/monip/monip.db".to_string())
+        );
+    }
+
+    #[test]
+    fn default_database_url_is_none_without_an_absolute_home() {
+        assert_eq!(default_database_url_from(None, None), None);
+        assert_eq!(default_database_url_from(Some(""), Some("")), None);
+        assert_eq!(
+            default_database_url_from(Some("relative-config"), Some("relative-home")),
+            None
+        );
+    }
 
     #[test]
     fn debug_does_not_print_token() {
