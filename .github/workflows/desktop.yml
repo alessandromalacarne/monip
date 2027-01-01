@@ -3,12 +3,14 @@ name: Desktop
 # Compile-checks the Tauri shell on Linux, Windows and macOS (the crate
 # embeds web/dist at build time, so the web build always runs first),
 # tests it on Linux, and bundles deb + AppImage artifacts on master
-# pushes. The mido guardrails for the crate live in checks.yml
+# pushes (or on manual dispatch, to prove the bundle job without a
+# merge). The mido guardrails for the crate live in checks.yml
 # (guardrails-desktop) next to the other targets.
 on:
   push:
     branches: [master]
   pull_request:
+  workflow_dispatch:
 
 concurrency:
   group: desktop-${{ github.ref }}
@@ -73,9 +75,10 @@ jobs:
 
   bundle:
     name: bundle (deb + appimage)
-    # Release artifacts on master pushes only; PRs are covered by the
-    # check matrix above and the mido desktop job in checks.yml.
-    if: github.event_name == 'push'
+    # Release artifacts on master pushes (or manual dispatch); PRs are
+    # covered by the check matrix above and the mido desktop job in
+    # checks.yml.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Check out repository
