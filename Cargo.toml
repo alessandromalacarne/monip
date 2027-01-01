@@ -1,3 +1,8 @@
+[workspace]
+resolver = "2"
+members = ["src-tauri"]
+default-members = ["."]
+
 [package]
 name = "monip"
 version = "0.1.0"

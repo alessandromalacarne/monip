@@ -6,5 +6,6 @@
 /web/.svelte-kit/
 /web/coverage/
 /.mido/
+/src-tauri/gen/
 lcov.info
 /REVIEW.md
