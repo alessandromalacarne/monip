@@ -71,7 +71,8 @@ coverage_min = 80
 # src-tauri — desktop shell. Mido detects it automatically as a cargo
 # workspace member (`-p src-tauri`); it inherits the root rust gates and
 # thresholds above unchanged. CI runs syntax/size/analysis/tests for it
-# (see .github/workflows/desktop.yml); the coverage gate is not run for
+# (see the guardrails-desktop job in .github/workflows/checks.yml); the
+# coverage gate is not run for
 # this target because the smoke test's spawned desktop binary exits by
 # signal, so llvm-cov never merges its coverage (measured ~71% here vs
 # the 80% floor — the whole gap is the Tauri bootstrap in run(), whose
