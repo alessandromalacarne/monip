@@ -223,3 +223,88 @@ jobs:
           name: guardrails-report-web
           path: .mido/report-web.md
           if-no-files-found: ignore
+
+  guardrails-desktop:
+    name: mido (desktop)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        env:
+          # This repo uses sha256 object format: the runner's git defaults to
+          # sha1 and cannot even negotiate with the server ("mismatched
+          # algorithms"), and checkout's default PR fetch by merge sha fails
+          # too. Init the checkout as sha256 and fetch the head branch by ref.
+          # Both spellings: GIT_DEFAULT_HASH (current git) and
+          # GIT_DEFAULT_OBJECT_FORMAT (newer git renamed it).
+          GIT_DEFAULT_HASH: sha256
+          GIT_DEFAULT_OBJECT_FORMAT: sha256
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+
+      # The desktop crate embeds web/dist at build time (embed-web), so the
+      # web UI must be built before any cargo gate compiles it.
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Install web dependencies
+        working-directory: web
+        run: npm ci
+
+      - name: Build web UI
+        working-directory: web
+        run: npm run build
+
+      - name: Install Linux desktop dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libsoup-3.0-dev librsvg2-dev xvfb
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy, llvm-tools-preview
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+
+      # tokei + rust-code-analysis-cli are what mido's size/analysis gates
+      # measure with (exit 127 INCOMPLETE without on the runner).
+      - name: Install tokei and rust-code-analysis
+        run: cargo install --locked tokei rust-code-analysis-cli
+
+      - name: Install mido
+        env:
+          MIDO_VERSION: v0.5.0
+        run: |
+          base="https://github.com/alessandromalacarne/mido/releases/download/${MIDO_VERSION}"
+          archive="mido-${MIDO_VERSION}-x86_64-unknown-linux-musl.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "$base/$archive"
+          curl -fsSL -o "$RUNNER_TEMP/SHA256SUMS" "$base/SHA256SUMS"
+          (cd "$RUNNER_TEMP" && grep " $archive\$" SHA256SUMS | sha256sum -c -)
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP"
+          mkdir -p "$HOME/.local/bin"
+          install -m 755 "$RUNNER_TEMP/mido-${MIDO_VERSION}-x86_64-unknown-linux-musl/mido" "$HOME/.local/bin/mido"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # The coverage gate is not run for this target: the smoke test's
+      # spawned desktop binary exits by signal, so llvm-cov never merges
+      # its coverage (see the note on [targets.src-tauri.coverage] in
+      # .mido.toml). Same for mutation, waived everywhere.
+      - name: Run the mido ladder
+        run: >-
+          mido --lang rust -p src-tauri
+          --gate syntax --gate size --gate analysis --gate tests
+          --report .mido/report-desktop.md
+
+      - name: Upload the guardrails report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: guardrails-report-desktop
+          path: .mido/report-desktop.md
+          if-no-files-found: ignore
