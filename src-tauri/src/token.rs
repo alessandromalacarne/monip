@@ -12,6 +12,13 @@ pub fn load_or_create(dir: &Path) -> io::Result<String> {
     if let Ok(existing) = std::fs::read_to_string(&path) {
         let existing = existing.trim();
         if !existing.is_empty() {
+            // Re-tighten on reuse: a token file left world-readable
+            // (manual edit, restored backup) must not stay that way.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+            }
             return Ok(existing.to_string());
         }
     }
@@ -95,6 +102,25 @@ mod tests {
             .permissions()
             .mode();
         assert_eq!(mode & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn tightens_permissions_when_reusing_existing_token_on_unix() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = test_dir("reuse-tighten");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("token"), "dummy-token").unwrap();
+        std::fs::set_permissions(dir.join("token"), std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        let reused = load_or_create(&dir).expect("reuse existing token");
+        assert_eq!(reused, "dummy-token");
+        let mode = std::fs::metadata(dir.join("token"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o777, 0o600, "reused token must be owner-only");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
