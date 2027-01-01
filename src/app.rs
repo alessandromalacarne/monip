@@ -19,6 +19,17 @@ use crate::transaction::TransactionStore;
 /// wiring exists in exactly one place.
 pub async fn build_app_state(config: &Config) -> Result<AppState, Box<dyn std::error::Error>> {
     let store = Arc::new(SqliteStore::connect(&config.database_url).await?);
+    build_app_state_with_store(config, store)
+}
+
+/// Like [`build_app_state`] but with an already-connected store. Embedders
+/// that pick the database location themselves (e.g. a desktop shell using
+/// its platform data directory) connect via `SqliteStore::connect_path`
+/// and pass the store in; `config.database_url` is then unused.
+pub fn build_app_state_with_store(
+    config: &Config,
+    store: Arc<SqliteStore>,
+) -> Result<AppState, Box<dyn std::error::Error>> {
     let accounts: Arc<dyn AccountStore> = store.clone();
     let categories: Arc<dyn CategoryStore> = store.clone();
     let transactions: Arc<dyn TransactionStore> = store.clone();

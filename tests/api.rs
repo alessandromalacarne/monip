@@ -48,6 +48,44 @@ async fn build_app_state_wires_a_working_router() {
 }
 
 #[tokio::test]
+async fn app_state_with_store_wires_a_working_router() {
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let store = Arc::new(
+        monip::sqlite::SqliteStore::connect_path(std::path::Path::new(":memory:"))
+            .await
+            .expect("connect in-memory store by path"),
+    );
+    let config = monip::config::Config {
+        bind: "127.0.0.1:0".to_string(),
+        database_url: String::new(),
+        token: "dummy-token".to_string(),
+        web_dir: String::new(),
+        pluggy_base_url: "https://api.pluggy.ai".to_string(),
+    };
+    let state =
+        monip::app::build_app_state_with_store(&config, store).expect("build app state from store");
+    let app = monip::api::router(state);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/accounts")
+                .header("authorization", "Bearer dummy-token")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn api_requires_valid_bearer_token() {
     let api = Api::new().await;
 
