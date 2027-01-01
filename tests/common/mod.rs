@@ -57,15 +57,24 @@ impl Api {
     }
 
     async fn execute(&self, request: Request<Body>) -> (StatusCode, Bytes) {
+        let (status, _, bytes) = self.execute_parts(request).await;
+        (status, bytes)
+    }
+
+    async fn execute_parts(
+        &self,
+        request: Request<Body>,
+    ) -> (StatusCode, axum::http::HeaderMap, Bytes) {
         let response = self.app.clone().oneshot(request).await.expect("response");
         let status = response.status();
+        let headers = response.headers().clone();
         let bytes = response
             .into_body()
             .collect()
             .await
             .expect("collect body")
             .to_bytes();
-        (status, bytes)
+        (status, headers, bytes)
     }
 
     pub async fn send(
@@ -104,6 +113,20 @@ impl Api {
         let (status, bytes) = self.execute(request).await;
         (
             status,
+            String::from_utf8(bytes.to_vec()).expect("utf8 body"),
+        )
+    }
+
+    pub async fn get_parts(&self, uri: &str) -> (StatusCode, axum::http::HeaderMap, String) {
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        let (status, headers, bytes) = self.execute_parts(request).await;
+        (
+            status,
+            headers,
             String::from_utf8(bytes.to_vec()).expect("utf8 body"),
         )
     }

@@ -13,6 +13,41 @@ async fn health_is_public() {
 }
 
 #[tokio::test]
+async fn build_app_state_wires_a_working_router() {
+    use axum::body::Body;
+    use axum::http::Request;
+    use tower::ServiceExt;
+
+    let config = monip::config::Config {
+        bind: "127.0.0.1:3000".to_string(),
+        database_url: "sqlite::memory:".to_string(),
+        token: "dummy-token".to_string(),
+        web_dir: web_dir_fixture("absent-wiring")
+            .to_str()
+            .unwrap()
+            .to_string(),
+        pluggy_base_url: "https://api.pluggy.ai".to_string(),
+    };
+    let state = monip::app::build_app_state(&config)
+        .await
+        .expect("build app state");
+    let app = monip::api::router(state);
+
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri("/api/accounts")
+                .header("authorization", "Bearer dummy-token")
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await
+        .expect("response");
+
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn api_requires_valid_bearer_token() {
     let api = Api::new().await;
 
@@ -29,6 +64,7 @@ async fn api_requires_valid_bearer_token() {
     assert_eq!(body, Some(json!([])));
 }
 
+#[cfg(not(feature = "embed-web"))]
 #[tokio::test]
 async fn serves_web_ui_with_spa_fallback_without_shadowing_api() {
     let web_dir = web_dir_fixture("present");
@@ -52,6 +88,7 @@ async fn serves_web_ui_with_spa_fallback_without_shadowing_api() {
     let _ = std::fs::remove_dir_all(&web_dir);
 }
 
+#[cfg(not(feature = "embed-web"))]
 #[tokio::test]
 async fn missing_web_dir_means_api_only_root_404() {
     let web_dir = web_dir_fixture("absent");
@@ -63,6 +100,7 @@ async fn missing_web_dir_means_api_only_root_404() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
+#[cfg(not(feature = "embed-web"))]
 #[tokio::test]
 async fn unknown_api_route_returns_json_404_not_spa_shell() {
     // With a web build present, unknown /api/* must not fall through to the
