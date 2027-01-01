@@ -17,7 +17,14 @@ async fn embedded_ui_serves_index_with_html_content_type() {
         .and_then(|value| value.to_str().ok())
         .unwrap_or("");
     assert!(content_type.contains("text/html"), "{content_type}");
-    assert!(body.to_ascii_lowercase().contains("<html"), "{body}");
+    // Fidelity, not a hardcoded UI: the embedded index must be exactly
+    // the file as built into web/dist in this source tree (the real Vite
+    // build output, or the build.rs placeholder when web/ was not built).
+    // The desktop smoke test separately asserts the real-UI marker.
+    let expected =
+        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/web/dist/index.html"))
+            .expect("build.rs guarantees the placeholder at minimum");
+    assert_eq!(body, expected);
 }
 
 #[tokio::test]
