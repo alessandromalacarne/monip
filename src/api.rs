@@ -1,13 +1,19 @@
+#[cfg(not(feature = "embed-web"))]
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(feature = "embed-web")]
+use axum::body::Body;
 use axum::extract::{FromRequest, Request, State};
+#[cfg(feature = "embed-web")]
+use axum::http::Uri;
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::get;
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
+#[cfg(not(feature = "embed-web"))]
 use tower_http::services::{ServeDir, ServeFile};
 
 use crate::account::AccountStore;
@@ -98,7 +104,6 @@ pub(crate) fn deleted(was_deleted: bool, message: String) -> Result<StatusCode, 
 }
 
 pub fn router(state: AppState) -> Router {
-    let web_dir = state.web_dir.clone();
     #[allow(unused_mut)] // only mutated when the pluggy feature merges its routes below
     let mut api_routes = Router::new()
         .merge(account::router(state.accounts.clone()))
@@ -131,13 +136,59 @@ pub fn router(state: AppState) -> Router {
         .route("/health", get(health))
         .nest("/api", api_routes);
 
-    let index = Path::new(&web_dir).join("index.html");
-    if index.is_file() {
-        let serve = ServeDir::new(web_dir).fallback(ServeFile::new(index));
-        app = app.fallback_service(serve);
+    // The `embed-web` feature serves the UI compiled into the binary
+    // (web/dist must exist at build time) and ignores `web_dir`; without
+    // it the UI is served from `web_dir` when an index.html is present.
+    #[cfg(feature = "embed-web")]
+    {
+        app = app.fallback(serve_embedded);
+    }
+    #[cfg(not(feature = "embed-web"))]
+    {
+        let web_dir = state.web_dir.clone();
+        let index = Path::new(&web_dir).join("index.html");
+        if index.is_file() {
+            let serve = ServeDir::new(web_dir).fallback(ServeFile::new(index));
+            app = app.fallback_service(serve);
+        }
     }
 
     app
+}
+
+/// Assets baked in by the `embed-web` feature (`web/dist` at build time).
+#[cfg(feature = "embed-web")]
+#[derive(rust_embed::RustEmbed)]
+#[folder = "web/dist"]
+struct EmbeddedWeb;
+
+/// Serve an embedded asset by path, falling back to the SPA shell
+/// (`index.html`) for unknown paths — the same fallback the filesystem
+/// `ServeDir` applies. Embedded paths match exactly, so no traversal
+/// beyond the baked-in tree is possible.
+#[cfg(feature = "embed-web")]
+async fn serve_embedded(uri: Uri) -> Response {
+    let path = uri.path().trim_start_matches('/');
+    let asset = if path.is_empty() { "index.html" } else { path };
+    if let Some(file) = EmbeddedWeb::get(asset) {
+        return embedded_response(asset, file);
+    }
+    match EmbeddedWeb::get("index.html") {
+        Some(index) => embedded_response("index.html", index),
+        None => Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Body::from("not found"))
+            .expect("static response"),
+    }
+}
+
+#[cfg(feature = "embed-web")]
+fn embedded_response(path: &str, file: rust_embed::EmbeddedFile) -> Response {
+    let mime = mime_guess::from_path(path).first_or_octet_stream();
+    Response::builder()
+        .header(header::CONTENT_TYPE, mime.as_ref())
+        .body(Body::from(file.data.into_owned()))
+        .expect("static header")
 }
 
 async fn require_auth(

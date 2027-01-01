@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Monip",
+  "version": "0.1.0",
+  "identifier": "com.alessandromalacarne.monip",
+  "build": {},
+  "app": {
+    "windows": [],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "appimage"],
+    "category": "Finance",
+    "shortDescription": "Monip — self-hosted single-user double-entry ledger",
+    "longDescription": "Monip desktop: the ledger server embedded in a native window. SQLite data and the per-install access token live in the platform app-data directory; no account or cloud sync.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.ico"
+    ]
+  }
+}

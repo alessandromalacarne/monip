@@ -1,5 +1,6 @@
 pub mod account;
 pub mod api;
+pub mod app;
 pub mod category;
 pub mod config;
 pub mod dashboard;

@@ -26,6 +26,15 @@
             cargo-audit
             llvmPackages.llvm
             nodejs
+            # Desktop shell (src-tauri) system libraries: Tauri/wry links
+            # WebKitGTK 4.1 + GTK 3 at build time. patchelf is what the
+            # AppImage bundler (linuxdeploy) drives when bundling.
+            pkg-config
+            webkitgtk_4_1
+            gtk3
+            libsoup_3
+            gdk-pixbuf
+            patchelf
           ];
 
           # cargo-llvm-cov looks for llvm-tools-preview inside the toolchain;

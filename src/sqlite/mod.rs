@@ -22,6 +22,31 @@ impl SqliteStore {
         let options = SqliteConnectOptions::from_str(url)?
             .create_if_missing(true)
             .foreign_keys(true);
+        let max_connections = if url.contains(":memory:") { 1 } else { 5 };
+        Self::connect_with_options(options, max_connections).await
+    }
+
+    /// Connect by filesystem path instead of a `sqlite://` URL. Embedders
+    /// that resolve a platform data directory (e.g. a desktop shell) use
+    /// this because URL parsing mangles Windows drive-letter paths.
+    /// `Path::new(":memory:")` gives an in-memory database.
+    pub async fn connect_path(path: &std::path::Path) -> Result<Self, sqlx::Error> {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .create_if_missing(true)
+            .foreign_keys(true);
+        let max_connections = if path == std::path::Path::new(":memory:") {
+            1
+        } else {
+            5
+        };
+        Self::connect_with_options(options, max_connections).await
+    }
+
+    async fn connect_with_options(
+        options: SqliteConnectOptions,
+        max_connections: u32,
+    ) -> Result<Self, sqlx::Error> {
         // SQLite creates the file but not its parent directory; make the
         // default config-dir location (and any nested custom path) work
         // on first run. `std::fs` because tokio's `fs` feature is off.
@@ -30,7 +55,6 @@ impl SqliteStore {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let max_connections = if url.contains(":memory:") { 1 } else { 5 };
         let pool = SqlitePoolOptions::new()
             .max_connections(max_connections)
             .connect_with(options)
@@ -201,6 +225,48 @@ mod tests {
         assert!(path.is_file(), "database file should be created");
         drop(store);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn connect_path_creates_missing_parent_directory_and_persists() {
+        let dir = std::env::temp_dir().join(format!(
+            "monip-path-connect-test-{}-nested",
+            std::process::id()
+        ));
+        let path = dir.join("monip.db");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!dir.exists());
+        let store = SqliteStore::connect_path(&path).await.unwrap();
+        assert!(path.is_file(), "database file should be created");
+        sqlx::query(
+            "INSERT INTO accounts (name, kind, created_at) VALUES ('Checking', 'wallet', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        drop(store);
+        // Reconnecting by path sees the same database (not a fresh one).
+        let reopened = SqliteStore::connect_path(&path).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
+            .fetch_one(&reopened.pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        drop(reopened);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn connect_path_supports_in_memory() {
+        let store = SqliteStore::connect_path(std::path::Path::new(":memory:"))
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO accounts (name, kind, created_at) VALUES ('Checking', 'wallet', 'now')",
+        )
+        .execute(&store.pool)
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
