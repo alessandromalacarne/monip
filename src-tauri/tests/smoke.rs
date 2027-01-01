@@ -301,7 +301,14 @@ fn storage_contains_token_pair(
     value_utf8: &[u8],
     value_utf16: &[u8],
 ) -> bool {
+    localstorage_files(dir)
+        .iter()
+        .any(|path| file_contains_pair(path, key_utf8, key_utf16, value_utf8, value_utf16))
+}
+
+fn localstorage_files(dir: &Path) -> Vec<PathBuf> {
     let mut stack = vec![dir.to_path_buf()];
+    let mut files = Vec::new();
     while let Some(current) = stack.pop() {
         let entries = match std::fs::read_dir(&current) {
             Ok(entries) => entries,
@@ -311,32 +318,39 @@ fn storage_contains_token_pair(
             let path = entry.path();
             if path.is_dir() {
                 stack.push(path);
-                continue;
-            }
-            let path_text = path.to_string_lossy().to_lowercase();
-            if !path_text.contains("localstorage") && !path_text.contains("databases") {
-                continue;
-            }
-            let is_small_file = entry
-                .metadata()
-                .map(|metadata| metadata.is_file() && metadata.len() <= 8 * 1024 * 1024)
-                .unwrap_or(false);
-            if !is_small_file {
-                continue;
-            }
-            let Ok(bytes) = std::fs::read(&path) else {
-                continue;
-            };
-            let has_key =
-                contains_slice(&bytes, key_utf8) || contains_slice(&bytes, key_utf16);
-            let has_value =
-                contains_slice(&bytes, value_utf8) || contains_slice(&bytes, value_utf16);
-            if has_key && has_value {
-                return true;
+            } else if is_localstorage_path(&path) && is_small_file(&entry) {
+                files.push(path);
             }
         }
     }
-    false
+    files
+}
+
+fn is_localstorage_path(path: &Path) -> bool {
+    let path_text = path.to_string_lossy().to_lowercase();
+    path_text.contains("localstorage") || path_text.contains("databases")
+}
+
+fn is_small_file(entry: &std::fs::DirEntry) -> bool {
+    entry
+        .metadata()
+        .map(|metadata| metadata.is_file() && metadata.len() <= 8 * 1024 * 1024)
+        .unwrap_or(false)
+}
+
+fn file_contains_pair(
+    path: &Path,
+    key_utf8: &[u8],
+    key_utf16: &[u8],
+    value_utf8: &[u8],
+    value_utf16: &[u8],
+) -> bool {
+    let Ok(bytes) = std::fs::read(path) else {
+        return false;
+    };
+    let has_key = contains_slice(&bytes, key_utf8) || contains_slice(&bytes, key_utf16);
+    let has_value = contains_slice(&bytes, value_utf8) || contains_slice(&bytes, value_utf16);
+    has_key && has_value
 }
 
 fn contains_slice(haystack: &[u8], needle: &[u8]) -> bool {
