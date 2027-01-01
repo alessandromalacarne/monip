@@ -78,6 +78,37 @@ asks for Pluggy credentials (kept in browser storage); builds without
 the `pluggy` feature hide the nav link and the page explains that
 Pluggy is not enabled.
 
+## Desktop app
+
+`src-tauri/` is a Tauri 2 shell around the same server: it runs the Axum
+app in-process on a random loopback port (UI embedded via the
+`embed-web` feature), stores `monip.db` and a generated per-install
+token in the platform app-data directory (`~/.local/share/com.alessandromalacarne.monip/`
+on Linux), and opens a window with the token pre-injected — no login
+prompt. The desktop database is separate from the server's
+(`~/.config/monip/monip.db`); the two do not sync.
+
+Build and run (needs the WebKitGTK 4.1 system libraries — `nix develop`
+provides them):
+
+```bash
+npm --prefix web ci
+npm --prefix web run build   # embedded into the desktop binary at compile time
+cargo run -p monip-desktop
+cargo test -p monip-desktop  # includes a launch smoke test (spawns Xvfb when headless)
+```
+
+Bundles (`.deb` and AppImage on Linux; artifacts land in
+`target/release/bundle/`):
+
+```bash
+cargo install tauri-cli --locked   # or: npm install -g @tauri-apps/cli@^2
+cargo tauri build
+```
+
+Windows and macOS are compile-checked in CI; packaging there lands in a
+later slice.
+
 ## Checks
 
 CI (`.github/workflows/ci.yml`) runs on pushes to `master` and on pull
