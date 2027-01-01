@@ -70,7 +70,11 @@ mod tests {
     #[cfg(feature = "embed-web")]
     #[test]
     fn web_ui_mode_reports_embedded_when_feature_on() {
-        let label = web_ui_mode("/does/not/matter");
-        assert!(label.contains("embedded"), "{label}");
+        // Exact label, independent of web_dir: embed-web ignores the
+        // filesystem path entirely (unlike the non-embed branch, whose
+        // label varies with what is on disk at web_dir).
+        for web_dir in ["web/dist", "/does/not/matter", ""] {
+            assert_eq!(web_ui_mode(web_dir), "web UI embedded in binary");
+        }
     }
 }
