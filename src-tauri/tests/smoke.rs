@@ -245,6 +245,13 @@ fn assert_token_gate(port: u16, data_dir: &Path) {
         root.to_ascii_lowercase().contains("<html"),
         "root should serve the UI shell: {root}"
     );
+    // The real Vite build references its immutable entry assets; the
+    // compile-time placeholder (see build.rs) does not. Failing here
+    // means the binary was built without building web/ first.
+    assert!(
+        root.contains("_app/immutable"),
+        "root should serve the real built UI, not the placeholder: {root}"
+    );
 }
 
 #[test]
