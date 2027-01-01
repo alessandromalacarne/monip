@@ -19,15 +19,17 @@ async fn sync_imports_posted_transactions_and_skips_the_rest() {
     let (status, body) = api.sync(wallet_id, MP_ACCOUNT).await;
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
-    assert_eq!(body["created"], 1 + 1);
+    // The no-counterparty row imports against Pluggy suspense instead
+    // of being dropped; only the pending row is skipped.
+    assert_eq!(body["created"], 1 + 1 + 1);
     assert_eq!(body["duplicates"], 0);
     assert_eq!(body["skipped_pending"], 1);
-    assert_eq!(body["skipped_no_counterparty"], 1);
+    assert_eq!(body["skipped_no_counterparty"], 0);
     assert_eq!(body["skipped_unsupported"], 0);
 
     // Each skipped transaction is reported with its reason, not just counted.
     let skipped = body["skipped"].as_array().expect("skipped array");
-    assert_eq!(skipped.len(), 2, "{skipped:?}");
+    assert_eq!(skipped.len(), 1, "{skipped:?}");
     let pending = skipped
         .iter()
         .find(|entry| entry["pluggy_id"] == "tx-pending")
@@ -36,12 +38,6 @@ async fn sync_imports_posted_transactions_and_skips_the_rest() {
     assert_eq!(pending["description"], "Scheduled payment");
     assert_eq!(pending["amount_cents"], -1000);
     assert_eq!(pending["counterparty"], "Landlord");
-    let no_counterparty = skipped
-        .iter()
-        .find(|entry| entry["pluggy_id"] == "tx-4")
-        .expect("no-counterparty entry");
-    assert_eq!(no_counterparty["reason"], "no_counterparty");
-    assert_eq!(no_counterparty["counterparty"], serde_json::Value::Null);
 }
 
 #[tokio::test]
@@ -103,7 +99,7 @@ async fn sync_resync_dedups_on_provider_id() {
     assert_eq!(status, StatusCode::OK, "{body:?}");
     let body = body.unwrap();
     assert_eq!(body["created"], 0);
-    assert_eq!(body["duplicates"], 2);
+    assert_eq!(body["duplicates"], 2 + 1);
 }
 
 #[tokio::test]
@@ -135,7 +131,7 @@ async fn sync_creates_external_accounts_and_balanced_legs() {
     let (status, txs) = api.send(Method::GET, "/api/transactions", None).await;
     assert_eq!(status, StatusCode::OK);
     let txs = txs.unwrap();
-    assert_eq!(txs.as_array().unwrap().len(), 2);
+    assert_eq!(txs.as_array().unwrap().len(), 2 + 1);
     for tx in txs.as_array().unwrap() {
         let legs = tx["legs"].as_array().unwrap();
         let sum: i64 = legs
@@ -219,12 +215,12 @@ async fn sync_mercado_pago_rows() -> (Api, i64, serde_json::Value) {
 /// Mercado Pago rows carry no structured counterparty: the name only
 /// exists inside `description`. Cofrinho moves must land on a savings
 /// account linked to the synced wallet; pix/pagamento rows on external
-/// accounts; unmatched descriptions stay skipped and reported.
+/// accounts; unmatched descriptions import against Pluggy suspense.
 #[tokio::test]
 async fn sync_imports_mercado_pago_description_rows() {
     let (api, wallet_id, body) = sync_mercado_pago_rows().await;
-    assert_eq!(body["created"], 7, "{body:?}");
-    assert_eq!(body["skipped_no_counterparty"], 1, "{body:?}");
+    assert_eq!(body["created"], 8, "{body:?}");
+    assert_eq!(body["skipped_no_counterparty"], 0, "{body:?}");
     assert_eq!(body["skipped_unsupported"], 0, "{body:?}");
 
     let (status, accounts) = api.send(Method::GET, "/api/accounts", None).await;
@@ -274,14 +270,16 @@ async fn sync_mercado_pago_cofrinho_moves_keep_net_worth() {
             .as_i64()
             .unwrap()
     };
+    // The unmatched -5.00 row now lands on the wallet too (against
+    // Pluggy suspense), so it counts toward wallet and net worth.
     assert_eq!(
         balance_of("Mercado Pago"),
-        -10000 + 3000 - 2590 - 600 + 1 + 9000 - 20000
+        -10000 + 3000 - 2590 - 600 + 1 + 9000 - 20000 - 500
     );
     assert_eq!(balance_of("Cofrinho de exemplo"), 10000 - 3000);
     assert_eq!(
         dashboard["net_worth_cents"].as_i64().unwrap(),
-        -2590 - 600 + 1 + 9000 - 20000
+        -2590 - 600 + 1 + 9000 - 20000 - 500
     );
 }
 

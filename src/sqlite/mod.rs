@@ -90,17 +90,36 @@ async fn verify_supported_shape(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let accounts = table_columns(pool, "accounts").await?;
     let payment_methods = table_columns(pool, "payment_methods").await?;
     let payment_method_cards = table_columns(pool, "payment_method_cards").await?;
-    let shape_ok = has_columns(&transactions, &["category_id", "source", "external_id"])
-        && !has_column(&legs, "category_id")
-        && has_column(&accounts, "parent_account_id")
-        && has_column(&legs, "payment_method_id")
-        && has_columns(&payment_methods, &["account_id", "kind", "identifier"])
-        && has_columns(&payment_method_cards, &["payment_method_id", "is_virtual"]);
-    if shape_ok {
+    let pluggy_balances = table_columns(pool, "pluggy_balances").await?;
+    if has_supported_shape(
+        &transactions,
+        &legs,
+        &accounts,
+        &payment_methods,
+        &payment_method_cards,
+        &pluggy_balances,
+    ) {
         Ok(())
     } else {
         Err(unsupported_format())
     }
+}
+
+fn has_supported_shape(
+    transactions: &[String],
+    legs: &[String],
+    accounts: &[String],
+    payment_methods: &[String],
+    payment_method_cards: &[String],
+    pluggy_balances: &[String],
+) -> bool {
+    has_columns(transactions, &["category_id", "source", "external_id"])
+        && !has_column(legs, "category_id")
+        && has_column(accounts, "parent_account_id")
+        && has_column(legs, "payment_method_id")
+        && has_columns(payment_methods, &["account_id", "kind", "identifier"])
+        && has_columns(payment_method_cards, &["payment_method_id", "is_virtual"])
+        && has_column(pluggy_balances, "balance_cents")
 }
 
 fn has_column(columns: &[String], name: &str) -> bool {
