@@ -4,11 +4,12 @@ import { api } from './api';
 import { clearToken, saveToken } from './token';
 
 function stubFetch() {
-  const fetchMock = vi.fn(async (_input: RequestInfo | URL) =>
-    new Response(JSON.stringify([]), {
-      status: 200,
-      headers: { 'content-type': 'application/json' },
-    }),
+  const fetchMock = vi.fn(
+    async (_input: RequestInfo | URL) =>
+      new Response(JSON.stringify([]), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      }),
   );
   vi.stubGlobal('fetch', fetchMock);
   return fetchMock;
