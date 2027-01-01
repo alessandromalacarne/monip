@@ -22,6 +22,14 @@ impl SqliteStore {
         let options = SqliteConnectOptions::from_str(url)?
             .create_if_missing(true)
             .foreign_keys(true);
+        // SQLite creates the file but not its parent directory; make the
+        // default config-dir location (and any nested custom path) work
+        // on first run. `std::fs` because tokio's `fs` feature is off.
+        if let Some(parent) = options.get_filename().parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
         let max_connections = if url.contains(":memory:") { 1 } else { 5 };
         let pool = SqlitePoolOptions::new()
             .max_connections(max_connections)
@@ -158,6 +166,22 @@ mod tests {
 
     async fn store() -> SqliteStore {
         SqliteStore::connect("sqlite::memory:").await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn connect_creates_missing_parent_directory() {
+        let dir = std::env::temp_dir().join(format!(
+            "monip-config-dir-test-{}-nested",
+            std::process::id()
+        ));
+        let path = dir.join("monip.db");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(!dir.exists());
+        let url = format!("sqlite://{}", path.display());
+        let store = SqliteStore::connect(&url).await.unwrap();
+        assert!(path.is_file(), "database file should be created");
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
