@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use monip::api::router;
 use monip::app::build_app_state_with_store;
-use monip::config::Config;
+use monip::config::{pluggy_base_url_from_env, Config};
 use monip::sqlite::SqliteStore;
 use tauri::{Manager, WebviewUrl, WebviewWindowBuilder};
 
@@ -85,19 +85,12 @@ fn token_init_script(auth_token: &str) -> Result<String, serde_json::Error> {
 /// (see `build_app_state_with_store`), binds port 0, and serves the
 /// UI embedded in the binary (`embed-web` feature).
 fn desktop_config(auth_token: &str) -> Config {
-    let pluggy_base_url = std::env::var("MONIP_PLUGGY_BASE_URL")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| "https://api.pluggy.ai".to_string())
-        .trim_end_matches('/')
-        .to_string();
     Config {
         bind: "127.0.0.1:0".to_string(),
         database_url: String::new(),
         token: auth_token.to_string(),
         web_dir: String::new(),
-        pluggy_base_url,
+        pluggy_base_url: pluggy_base_url_from_env(),
     }
 }
 

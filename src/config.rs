@@ -45,10 +45,7 @@ impl Config {
             })?,
         };
         let web_dir = env::var("MONIP_WEB_DIR").unwrap_or_else(|_| "web/dist".to_string());
-        let pluggy_base_url = non_empty_var("MONIP_PLUGGY_BASE_URL")
-            .unwrap_or_else(|| "https://api.pluggy.ai".to_string())
-            .trim_end_matches('/')
-            .to_string();
+        let pluggy_base_url = pluggy_base_url_from_env();
         Ok(Self {
             bind,
             database_url,
@@ -79,6 +76,18 @@ fn default_database_url_from(xdg_config_home: Option<&str>, home: Option<&str>) 
     };
     let path = config_dir.join("monip").join("monip.db");
     Some(format!("sqlite://{}", path.display()))
+}
+
+/// Pluggy API base URL from `MONIP_PLUGGY_BASE_URL`: trimmed, empty or
+/// unset falls back to the hosted default, trailing slashes removed.
+/// The one place this is read (Hard Rule: server-side env only, never
+/// a client body) — embedders such as the desktop shell call this
+/// instead of re-deriving it.
+pub fn pluggy_base_url_from_env() -> String {
+    non_empty_var("MONIP_PLUGGY_BASE_URL")
+        .unwrap_or_else(|| "https://api.pluggy.ai".to_string())
+        .trim_end_matches('/')
+        .to_string()
 }
 
 fn non_empty_var(name: &str) -> Option<String> {
@@ -121,6 +130,33 @@ mod tests {
             default_database_url_from(Some("relative-config"), Some("relative-home")),
             None
         );
+    }
+
+    #[test]
+    fn pluggy_base_url_from_env_defaults_trims_and_strips_slashes() {
+        // SAFETY: this is the only lib test touching MONIP_PLUGGY_BASE_URL
+        // and no other test in this binary reads the process environment.
+        unsafe {
+            std::env::remove_var("MONIP_PLUGGY_BASE_URL");
+        }
+        assert_eq!(pluggy_base_url_from_env(), "https://api.pluggy.ai");
+
+        // SAFETY: see above.
+        unsafe {
+            std::env::set_var("MONIP_PLUGGY_BASE_URL", "  http://127.0.0.1:9//  ");
+        }
+        assert_eq!(pluggy_base_url_from_env(), "http://127.0.0.1:9");
+
+        // SAFETY: see above.
+        unsafe {
+            std::env::set_var("MONIP_PLUGGY_BASE_URL", "   ");
+        }
+        assert_eq!(pluggy_base_url_from_env(), "https://api.pluggy.ai");
+
+        // SAFETY: see above.
+        unsafe {
+            std::env::remove_var("MONIP_PLUGGY_BASE_URL");
+        }
     }
 
     #[test]
